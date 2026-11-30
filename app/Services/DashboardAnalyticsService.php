@@ -26,7 +26,7 @@ class DashboardAnalyticsService
         $forceRefresh = $request->boolean('refresh');
 
         $version = SystemLogService::getCacheVersion();
-        $cacheKey = "dashboard_overview_v2_{$version}_y_" . ($filterTahun ?? 'all');
+        $cacheKey = "dashboard_overview_v3_{$version}_y_" . ($filterTahun ?? 'all');
 
         if ($forceRefresh) {
             Cache::forget($cacheKey);
@@ -76,9 +76,10 @@ class DashboardAnalyticsService
         $totalPembiayaanNetto = $totalPembiayaanPenerimaan - $totalPembiayaanPengeluaran;
 
         $totalSubKeg = (int) ($subKegAgg->total_sub_kegiatan ?? 0);
-        $totalPagu = (float) ($subKegAgg->total_pagu ?? 0);
+        $totalPaguInduk = (float) ($subKegAgg->total_pagu ?? 0);
         $totalRkaItem = (int) ($rkaAgg->total_rka_item ?? 0);
         $totalRkaNilai = (float) ($rkaAgg->total_rka_nilai ?? 0);
+        $totalPagu = $totalRkaNilai;
         $totalPendapatanItem = (int) ($pendapatanAgg->total_pendapatan_item ?? 0);
         $totalPendapatanNilai = (float) ($pendapatanAgg->total_pendapatan_nilai ?? 0);
         $skpdCount = (int) ($subKegAgg->total_skpd ?? 0);
@@ -92,7 +93,7 @@ class DashboardAnalyticsService
 
         $surplusDefisit = $totalPendapatanNilai - $totalPagu;
         $silpa = $surplusDefisit + $totalPembiayaanNetto;
-        $paguVsRkaDiff = $totalPagu - $totalRkaNilai;
+        $paguVsRkaDiff = $totalPaguInduk - $totalRkaNilai;
 
         // 2. Data Pembanding Tahun Sebelumnya (hanya jika tahun_anggaran spesifik & ada data)
         $previousYear = null;
@@ -119,7 +120,7 @@ class DashboardAnalyticsService
                 $previousYear = [
                     'tahun' => $prevTahun,
                     'total_sub_kegiatan' => (int) ($prevSub->total_sub_kegiatan ?? 0),
-                    'total_pagu' => (float) ($prevSub->total_pagu ?? 0),
+                    'total_pagu' => (float) ($prevRka->total_rka_nilai ?? 0),
                     'total_pendapatan_nilai' => (float) ($prevPend->total_pendapatan_nilai ?? 0),
                     'total_rka_nilai' => (float) ($prevRka->total_rka_nilai ?? 0),
                 ];
@@ -163,16 +164,35 @@ class DashboardAnalyticsService
 
         $yearlyComparison = $this->getYearlyComparison();
 
-        // 7. Distribusi SKPD (Top 10 Pagu Terbesar)
-        $topSkpd = $applyTahun(SubKegiatanBl::where('active', 1))
+        // 7. Distribusi SKPD (Top 10 Pagu Real RKA Terbesar)
+        $rkaSubQuery = DB::table('data_rka')->where('active', 1);
+        if ($filterTahun) {
+            $rkaSubQuery->where('tahun_anggaran', $filterTahun);
+        }
+        $rkaSubQuery
+            ->select('kode_sbl', 'tahun_anggaran', DB::raw('COALESCE(SUM(total_harga), 0) as total_rka'))
+            ->groupBy('kode_sbl', 'tahun_anggaran');
+
+        $topSkpdQuery = SubKegiatanBl::query()
+            ->from('data_sub_keg_bl as skb')
+            ->leftJoinSub($rkaSubQuery, 'rka_sum', function ($join) {
+                $join->on('skb.kode_sbl', '=', 'rka_sum.kode_sbl')
+                    ->on('skb.tahun_anggaran', '=', 'rka_sum.tahun_anggaran');
+            })
+            ->where('skb.active', 1);
+        if ($filterTahun) {
+            $topSkpdQuery->where('skb.tahun_anggaran', $filterTahun);
+        }
+
+        $topSkpd = $topSkpdQuery
             ->select(
-                'id_skpd',
-                'kode_skpd',
-                'nama_skpd',
+                'skb.id_skpd',
+                'skb.kode_skpd',
+                'skb.nama_skpd',
                 DB::raw('COUNT(*) as total_sub_keg'),
-                DB::raw('COALESCE(SUM(pagu), 0) as total_pagu')
+                DB::raw('COALESCE(SUM(COALESCE(rka_sum.total_rka, 0)), 0) as total_pagu')
             )
-            ->groupBy('id_skpd', 'kode_skpd', 'nama_skpd')
+            ->groupBy('skb.id_skpd', 'skb.kode_skpd', 'skb.nama_skpd')
             ->orderByDesc('total_pagu')
             ->limit(10)
             ->get()
@@ -319,8 +339,8 @@ class DashboardAnalyticsService
 
     protected function getYearlyComparison(): array
     {
-        $belanjaByYear = SubKegiatanBl::where('active', 1)
-            ->select('tahun_anggaran', DB::raw('COALESCE(SUM(pagu), 0) as total'))
+        $belanjaByYear = Rka::where('active', 1)
+            ->select('tahun_anggaran', DB::raw('COALESCE(SUM(total_harga), 0) as total'))
             ->groupBy('tahun_anggaran')
             ->pluck('total', 'tahun_anggaran');
 

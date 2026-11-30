@@ -175,7 +175,7 @@ export default function Dashboard({
       tab: 'pendapatan',
     },
     {
-      title: 'Belanja Daerah (Pagu)',
+      title: 'Belanja Daerah',
       value: formatRupiahFull(stats?.total_pagu),
       sub: `Rincian RKA: ${formatRupiahShort(stats?.total_rka_nilai)}`,
       icon: ShoppingBag,
