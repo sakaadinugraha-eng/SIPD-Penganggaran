@@ -440,12 +440,14 @@ export default function LaporanPerbup({ tahunAnggaran = '2026' }) {
   const [sources, setSources] = useState([]);
   const [skpds, setSkpds] = useState([]);
   const [sumberDanas, setSumberDanas] = useState([]);
+  const [kodeRekenings, setKodeRekenings] = useState([]);
   const [syncHistory, setSyncHistory] = useState([]);
 
   const [sourceA, setSourceA] = useState('live');
   const [sourceB, setSourceB] = useState('live');
   const [selectedSkpd, setSelectedSkpd] = useState('all');
   const [selectedDana, setSelectedDana] = useState('all');
+  const [selectedRekening, setSelectedRekening] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [hideZeroRows, setHideZeroRows] = useState(true);
   const [searchInput, setSearchInput] = useState('');
@@ -514,6 +516,7 @@ export default function LaporanPerbup({ tahunAnggaran = '2026' }) {
       setSources(srcs);
       setSkpds(json.data?.skpds || []);
       setSumberDanas(json.data?.sumber_danas || []);
+      setKodeRekenings(json.data?.kode_rekenings || []);
       setSyncHistory(json.data?.sync_history || []);
 
       const postings = srcs.filter((s) => s.type === 'posting');
@@ -534,6 +537,7 @@ export default function LaporanPerbup({ tahunAnggaran = '2026' }) {
   useEffect(() => {
     setSelectedSkpd('all');
     setSelectedDana('all');
+    setSelectedRekening('all');
     setSkpdTreesCache({});
     setFullTree([]);
     setExpandedPaths({});
@@ -555,6 +559,7 @@ export default function LaporanPerbup({ tahunAnggaran = '2026' }) {
           source_a: sourceA,
           source_b: sourceB,
           sumber_dana: selectedDana,
+          kode_akun: selectedRekening,
         });
         const res = await fetch(`/api/laporan/perbup/summary?${params.toString()}`);
         const json = await res.json();
@@ -581,6 +586,7 @@ export default function LaporanPerbup({ tahunAnggaran = '2026' }) {
           kode_skpd: selectedSkpd,
           nama_skpd: selectedSkpdObj?.nama_skpd || '',
           sumber_dana: selectedDana,
+          kode_akun: selectedRekening,
         });
         const res = await fetch(`/api/laporan/perbup/tree?${params.toString()}`);
         const json = await res.json();
@@ -605,13 +611,13 @@ export default function LaporanPerbup({ tahunAnggaran = '2026' }) {
         setTreeLoading(false);
       }
     }
-  }, [optionsLoading, tahunAnggaran, sourceA, sourceB, selectedSkpd, selectedDana, activeDepth, skpds]);
+  }, [optionsLoading, tahunAnggaran, sourceA, sourceB, selectedSkpd, selectedDana, selectedRekening, activeDepth, skpds]);
 
   useEffect(() => {
     if (!optionsLoading && sources.length > 0) {
       fetchReportData();
     }
-  }, [optionsLoading, sources.length, sourceA, sourceB, selectedSkpd, selectedDana, fetchReportData]);
+  }, [optionsLoading, sources.length, sourceA, sourceB, selectedSkpd, selectedDana, selectedRekening, fetchReportData]);
 
   // Muat tree per-SKPD secara bertahap (concurrency 2 + auto-retry) agar tidak membebani server
   const loadSkpdTreesBatch = useCallback(async (targetSkpds, autoExpandDepth = null) => {
@@ -651,6 +657,7 @@ export default function LaporanPerbup({ tahunAnggaran = '2026' }) {
             kode_skpd: current.kode_skpd || '',
             nama_skpd: current.nama_skpd || '',
             sumber_dana: selectedDana,
+            kode_akun: selectedRekening,
           });
           const json = await fetchWithRetry(`/api/laporan/perbup/tree?${params.toString()}`);
           if (json && json.status === 'success') {
@@ -680,7 +687,7 @@ export default function LaporanPerbup({ tahunAnggaran = '2026' }) {
     } finally {
       setTreeLoading(false);
     }
-  }, [tahunAnggaran, sourceA, sourceB, selectedDana, skpdSummaryList]);
+  }, [tahunAnggaran, sourceA, sourceB, selectedDana, selectedRekening, skpdSummaryList]);
 
   // Jika filter "Semua yang Berubah" atau "Rincian Berubah" dipilih pada mode Semua SKPD,
   // muat detail pohon per-SKPD secara bertahap agar perubahan non-pagu ikut terdeteksi cepat
@@ -691,7 +698,7 @@ export default function LaporanPerbup({ tahunAnggaran = '2026' }) {
       skpdSummaryList.length > 0 &&
       Object.keys(skpdTreesCache).length === 0
     ) {
-      const comboKey = `${tahunAnggaran}|${sourceA}|${sourceB}|${selectedDana}`;
+      const comboKey = `${tahunAnggaran}|${sourceA}|${sourceB}|${selectedDana}|${selectedRekening}`;
       if (autoLoadRef.current === comboKey) return;
       autoLoadRef.current = comboKey;
 
@@ -703,7 +710,7 @@ export default function LaporanPerbup({ tahunAnggaran = '2026' }) {
     } else if (Object.keys(skpdTreesCache).length === 0) {
       autoLoadRef.current = '';
     }
-  }, [selectedSkpd, statusFilter, skpdSummaryList, skpdTreesCache, tahunAnggaran, sourceA, sourceB, selectedDana, loadSkpdTreesBatch]);
+  }, [selectedSkpd, statusFilter, skpdSummaryList, skpdTreesCache, tahunAnggaran, sourceA, sourceB, selectedDana, selectedRekening, loadSkpdTreesBatch]);
 
   // 3. Lazy-load detail SKPD tertentu saat di-expand dari mode Semua SKPD
   const handleToggleSkpdSummaryRow = async (skpdRow, path) => {
@@ -724,6 +731,7 @@ export default function LaporanPerbup({ tahunAnggaran = '2026' }) {
           kode_skpd: skpdRow.kode_skpd || '',
           nama_skpd: skpdRow.nama_skpd || '',
           sumber_dana: selectedDana,
+          kode_akun: selectedRekening,
         });
         const res = await fetch(`/api/laporan/perbup/tree?${params.toString()}`);
         const json = await res.json();
@@ -825,6 +833,14 @@ export default function LaporanPerbup({ tahunAnggaran = '2026' }) {
         clear: () => setSelectedDana('all'),
       });
     }
+    if (selectedRekening !== 'all') {
+      const rekObj = kodeRekenings.find((r) => r.kode_akun === selectedRekening);
+      chips.push({
+        key: 'rekening',
+        label: `Kode Rekening: ${rekObj ? `${rekObj.kode_akun} — ${rekObj.nama_akun}` : selectedRekening}`,
+        clear: () => setSelectedRekening('all'),
+      });
+    }
     if (statusFilter !== 'all') {
       const stObj = STATUS_FILTERS.find((s) => s.id === statusFilter);
       chips.push({
@@ -844,11 +860,12 @@ export default function LaporanPerbup({ tahunAnggaran = '2026' }) {
       });
     }
     return chips;
-  }, [selectedSkpd, selectedDana, statusFilter, searchQuery, skpds]);
+  }, [selectedSkpd, selectedDana, selectedRekening, statusFilter, searchQuery, skpds, kodeRekenings]);
 
   const handleResetFilters = () => {
     setSelectedSkpd('all');
     setSelectedDana('all');
+    setSelectedRekening('all');
     setStatusFilter('all');
     setSearchInput('');
     setSearchQuery('');
@@ -1572,8 +1589,8 @@ export default function LaporanPerbup({ tahunAnggaran = '2026' }) {
           </div>
         </div>
 
-        {/* Baris 2: Filter SKPD, Sumber Dana, Status, Pencarian */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-slate-100">
+        {/* Baris 2: Filter SKPD, Sumber Dana, Kode Rekening, Status, Pencarian */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3 pt-2 border-t border-slate-100">
           <div>
             <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 mb-1">
               <Building2 className="w-3.5 h-3.5" />
@@ -1606,6 +1623,24 @@ export default function LaporanPerbup({ tahunAnggaran = '2026' }) {
                 key: dana,
                 value: dana,
                 label: dana,
+              }))}
+            />
+          </div>
+
+          <div>
+            <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 mb-1">
+              <FileText className="w-3.5 h-3.5" />
+              <span>Filter Kode Rekening</span>
+            </label>
+            <SearchableSelect
+              value={selectedRekening}
+              onChange={setSelectedRekening}
+              allLabel="Semua Kode Rekening"
+              placeholder="Ketik kode atau nama rekening..."
+              options={kodeRekenings.map((rek) => ({
+                key: rek.kode_akun,
+                value: rek.kode_akun,
+                label: `${rek.kode_akun} — ${rek.nama_akun}`,
               }))}
             />
           </div>

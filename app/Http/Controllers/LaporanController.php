@@ -21,7 +21,7 @@ class LaporanController extends Controller
     {
         $tahun = (int) $request->query('tahun_anggaran', date('Y'));
         $ver = SystemLogService::getCacheVersion();
-        $cacheKey = "laporan_perbup_options:v{$ver}:{$tahun}";
+        $cacheKey = "laporan_perbup_options_v2:v{$ver}:{$tahun}";
 
         $payload = $this->rememberReportCache($cacheKey, now()->addMinutes(30), function () use ($tahun) {
             return $this->buildPerbupOptionsPayload($tahun);
@@ -45,10 +45,10 @@ class LaporanController extends Controller
             ->where('active', 1)
             ->count();
 
-        $liveTotal = (float) DB::table('data_sub_keg_bl')
+        $liveTotal = (float) DB::table('data_rka')
             ->where('tahun_anggaran', $tahun)
             ->where('active', 1)
-            ->sum('pagu');
+            ->sum('total_harga');
 
         $sources = [];
         foreach ($sessions as $s) {
@@ -142,6 +142,52 @@ class LaporanController extends Controller
             ->values()
             ->all();
 
+        // Daftar Kode Rekening (Akun Belanja) unik dari data_rka & posting_rka
+        $rekeningMap = [];
+        $liveRekenings = DB::table('data_rka')
+            ->where('tahun_anggaran', $tahun)
+            ->where('active', 1)
+            ->whereNotNull('kode_akun')
+            ->where('kode_akun', '!=', '')
+            ->select('kode_akun', DB::raw('MAX(nama_akun) as nama_akun'))
+            ->groupBy('kode_akun')
+            ->get();
+
+        foreach ($liveRekenings as $rk) {
+            $kode = trim((string) ($rk->kode_akun ?? ''));
+            if ($kode === '') {
+                continue;
+            }
+            $rekeningMap[$kode] = [
+                'kode_akun' => $kode,
+                'nama_akun' => $this->cleanAkunName((string) ($rk->nama_akun ?? ''), $kode),
+            ];
+        }
+
+        if ($sessions->isNotEmpty()) {
+            $postingRekenings = DB::table('posting_rka')
+                ->whereIn('posting_id', $sessions->pluck('id'))
+                ->whereNotNull('kode_akun')
+                ->where('kode_akun', '!=', '')
+                ->select('kode_akun', DB::raw('MAX(nama_akun) as nama_akun'))
+                ->groupBy('kode_akun')
+                ->get();
+
+            foreach ($postingRekenings as $rk) {
+                $kode = trim((string) ($rk->kode_akun ?? ''));
+                if ($kode === '' || isset($rekeningMap[$kode])) {
+                    continue;
+                }
+                $rekeningMap[$kode] = [
+                    'kode_akun' => $kode,
+                    'nama_akun' => $this->cleanAkunName((string) ($rk->nama_akun ?? ''), $kode),
+                ];
+            }
+        }
+
+        $kodeRekenings = array_values($rekeningMap);
+        usort($kodeRekenings, fn ($a, $b) => strnatcasecmp($a['kode_akun'], $b['kode_akun']));
+
         // Riwayat Sinkronisasi & Posting terbaru
         $syncHistory = [];
         if (Schema::hasTable('sync_logs')) {
@@ -191,6 +237,7 @@ class LaporanController extends Controller
             'sources' => $sources,
             'skpds' => $skpdList,
             'sumber_danas' => $sumberDanas,
+            'kode_rekenings' => $kodeRekenings,
             'sync_history' => $syncHistory,
         ];
     }
@@ -204,14 +251,15 @@ class LaporanController extends Controller
         $sourceA = (string) $request->query('source_a', 'live');
         $sourceB = (string) $request->query('source_b', 'live');
         $sumberDana = trim((string) $request->query('sumber_dana', 'all'));
+        $kodeAkun = trim((string) $request->query('kode_akun', 'all'));
 
         $ver = ($sourceA === 'live' || $sourceB === 'live') ? SystemLogService::getCacheVersion() : 'static';
-        $cacheKey = 'laporan_perbup_summary:' . md5("{$ver}|{$tahun}|{$sourceA}|{$sourceB}|{$sumberDana}");
+        $cacheKey = 'laporan_perbup_summary_v2:' . md5("{$ver}|{$tahun}|{$sourceA}|{$sourceB}|{$sumberDana}|{$kodeAkun}");
         $ttl = ($ver === 'static') ? now()->addHours(12) : now()->addMinutes(30);
 
-        $payload = $this->rememberReportCache($cacheKey, $ttl, function () use ($tahun, $sourceA, $sourceB, $sumberDana) {
-            $rowsA = $this->fetchSkpdSummaryForSource($sourceA, $tahun, $sumberDana);
-            $rowsB = $this->fetchSkpdSummaryForSource($sourceB, $tahun, $sumberDana);
+        $payload = $this->rememberReportCache($cacheKey, $ttl, function () use ($tahun, $sourceA, $sourceB, $sumberDana, $kodeAkun) {
+            $rowsA = $this->fetchSkpdSummaryForSource($sourceA, $tahun, $sumberDana, $kodeAkun);
+            $rowsB = $this->fetchSkpdSummaryForSource($sourceB, $tahun, $sumberDana, $kodeAkun);
 
             $allKeys = array_unique(array_merge(array_keys($rowsA), array_keys($rowsB)));
             sort($allKeys);
@@ -281,15 +329,16 @@ class LaporanController extends Controller
         $kodeSkpd = trim((string) $request->query('kode_skpd', 'all'));
         $namaSkpd = trim((string) $request->query('nama_skpd', ''));
         $sumberDana = trim((string) $request->query('sumber_dana', 'all'));
+        $kodeAkun = trim((string) $request->query('kode_akun', 'all'));
 
         $ver = ($sourceA === 'live' || $sourceB === 'live') ? SystemLogService::getCacheVersion() : 'static';
-        $cacheKey = 'laporan_perbup_tree_v11:' . md5("{$ver}|{$tahun}|{$sourceA}|{$sourceB}|{$kodeSkpd}|{$namaSkpd}|{$sumberDana}");
+        $cacheKey = 'laporan_perbup_tree_v11:' . md5("{$ver}|{$tahun}|{$sourceA}|{$sourceB}|{$kodeSkpd}|{$namaSkpd}|{$sumberDana}|{$kodeAkun}");
         $ttl = ($ver === 'static') ? now()->addHours(12) : now()->addMinutes(30);
 
         try {
-            $tree = $this->rememberReportCache($cacheKey, $ttl, function () use ($sourceA, $sourceB, $tahun, $kodeSkpd, $namaSkpd, $sumberDana) {
-                $dataA = $this->fetchHierarchicalRows($sourceA, $tahun, $kodeSkpd, $namaSkpd, $sumberDana);
-                $dataB = $this->fetchHierarchicalRows($sourceB, $tahun, $kodeSkpd, $namaSkpd, $sumberDana);
+            $tree = $this->rememberReportCache($cacheKey, $ttl, function () use ($sourceA, $sourceB, $tahun, $kodeSkpd, $namaSkpd, $sumberDana, $kodeAkun) {
+                $dataA = $this->fetchHierarchicalRows($sourceA, $tahun, $kodeSkpd, $namaSkpd, $sumberDana, $kodeAkun);
+                $dataB = $this->fetchHierarchicalRows($sourceB, $tahun, $kodeSkpd, $namaSkpd, $sumberDana, $kodeAkun);
                 return $this->buildComparisonTree($dataA, $dataB);
             });
 
@@ -305,7 +354,7 @@ class LaporanController extends Controller
         }
     }
 
-    protected function fetchSkpdSummaryForSource(string $source, int $tahun, string $sumberDana): array
+    protected function fetchSkpdSummaryForSource(string $source, int $tahun, string $sumberDana, string $kodeAkun = 'all'): array
     {
         $isPosting = str_starts_with($source, 'posting:');
         $postingId = $isPosting ? (int) substr($source, 8) : null;
@@ -316,6 +365,10 @@ class LaporanController extends Controller
         } else {
             $subQuery = DB::table('data_sub_keg_bl')->where('tahun_anggaran', $tahun)->where('active', 1);
             $rkaQuery = DB::table('data_rka')->where('tahun_anggaran', $tahun)->where('active', 1);
+        }
+
+        if ($kodeAkun !== '' && $kodeAkun !== 'all') {
+            $rkaQuery->where('kode_akun', $kodeAkun);
         }
 
         $subRows = $subQuery
@@ -371,10 +424,11 @@ class LaporanController extends Controller
         }
 
         $result = [];
+        $hasSpecificFilter = ($sumberDana !== '' && $sumberDana !== 'all') || ($kodeAkun !== '' && $kodeAkun !== 'all');
         foreach ($skpdInfo as $key => $info) {
             $totalVal = (float) ($totals[$key] ?? 0.0);
             $rkaCountVal = (int) ($rkaCounts[$key] ?? 0);
-            if ($sumberDana !== '' && $sumberDana !== 'all' && $rkaCountVal === 0) {
+            if ($hasSpecificFilter && $rkaCountVal === 0) {
                 continue;
             }
             $result[$key] = [
@@ -389,7 +443,7 @@ class LaporanController extends Controller
         return $result;
     }
 
-    protected function fetchHierarchicalRows(string $source, int $tahun, string $kodeSkpd, string $namaSkpd, string $sumberDana): array
+    protected function fetchHierarchicalRows(string $source, int $tahun, string $kodeSkpd, string $namaSkpd, string $sumberDana, string $kodeAkun = 'all'): array
     {
         $isPosting = str_starts_with($source, 'posting:');
         $postingId = $isPosting ? (int) substr($source, 8) : null;
@@ -400,6 +454,10 @@ class LaporanController extends Controller
         } else {
             $subQuery = DB::table('data_sub_keg_bl')->where('tahun_anggaran', $tahun)->where('active', 1);
             $rkaQuery = DB::table('data_rka')->where('tahun_anggaran', $tahun)->where('active', 1);
+        }
+
+        if ($kodeAkun !== '' && $kodeAkun !== 'all') {
+            $rkaQuery->where('kode_akun', $kodeAkun);
         }
 
         if ($namaSkpd !== '' && $namaSkpd !== 'all') {
@@ -531,8 +589,8 @@ class LaporanController extends Controller
             ];
         }
 
-        // Sertakan sub kegiatan yang belum punya rincian RKA (jika tidak sedang memfilter sumber dana spesifik)
-        if ($sumberDana === '' || $sumberDana === 'all') {
+        // Sertakan sub kegiatan yang belum punya rincian RKA (jika tidak sedang memfilter sumber dana atau kode rekening spesifik)
+        if (($sumberDana === '' || $sumberDana === 'all') && ($kodeAkun === '' || $kodeAkun === 'all')) {
             foreach ($subs as $sub) {
                 if (isset($sblWithRka[$sub->kode_sbl])) {
                     continue;

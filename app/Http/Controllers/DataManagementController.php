@@ -81,6 +81,27 @@ class DataManagementController extends Controller
     }
 
     /**
+     * Subquery agregasi total rincian belanja real (data_rka.total_harga) per kode_sbl & tahun_anggaran.
+     */
+    private function buildRkaSumSubquery($tahun)
+    {
+        $rkaQuery = DB::table('data_rka')
+            ->where('active', 1);
+
+        if ($tahun && $tahun !== 'all') {
+            $rkaQuery->where('tahun_anggaran', (int) $tahun);
+        }
+
+        return $rkaQuery
+            ->select(
+                'kode_sbl',
+                'tahun_anggaran',
+                DB::raw('COALESCE(SUM(total_harga), 0) as total_rka')
+            )
+            ->groupBy('kode_sbl', 'tahun_anggaran');
+    }
+
+    /**
      * Ambil daftar SKPD unik dan sub unitnya (Puskesmas, RSUD, dll) terintegrasi Belanja, Pendapatan, dan Pembiayaan
      */
     public function getSkpdList(Request $request)
@@ -88,13 +109,31 @@ class DataManagementController extends Controller
         $tahun = $request->input('tahun_anggaran');
         $filterTahun = ($tahun && $tahun !== 'all') ? (int) $tahun : null;
         $applyTahun = fn ($query) => $filterTahun ? $query->where('tahun_anggaran', $filterTahun) : $query;
+        $rkaSubQuery = $this->buildRkaSumSubquery($tahun);
 
         $skpds = [];
 
-        // 1. Dari SubKegiatanBl
-        $listBl = $applyTahun(SubKegiatanBl::where('active', 1))
-            ->select('nama_skpd', 'id_skpd', 'kode_skpd', DB::raw('count(*) as total_sub_keg'), DB::raw('sum(pagu) as total_pagu'))
-            ->groupBy('nama_skpd', 'id_skpd', 'kode_skpd')
+        // 1. Dari SubKegiatanBl + real sum RKA
+        $blQuery = SubKegiatanBl::query()
+            ->from('data_sub_keg_bl as skb')
+            ->leftJoinSub($rkaSubQuery, 'rka_sum', function ($join) {
+                $join->on('skb.kode_sbl', '=', 'rka_sum.kode_sbl')
+                    ->on('skb.tahun_anggaran', '=', 'rka_sum.tahun_anggaran');
+            })
+            ->where('skb.active', 1);
+        if ($filterTahun) {
+            $blQuery->where('skb.tahun_anggaran', $filterTahun);
+        }
+
+        $listBl = $blQuery
+            ->select(
+                'skb.nama_skpd',
+                'skb.id_skpd',
+                'skb.kode_skpd',
+                DB::raw('count(*) as total_sub_keg'),
+                DB::raw('COALESCE(SUM(COALESCE(rka_sum.total_rka, 0)), 0) as total_pagu')
+            )
+            ->groupBy('skb.nama_skpd', 'skb.id_skpd', 'skb.kode_skpd')
             ->get();
 
         foreach ($listBl as $item) {
@@ -158,10 +197,28 @@ class DataManagementController extends Controller
         $list = array_values($skpds);
         usort($list, fn($a, $b) => strcmp($a['nama_skpd'], $b['nama_skpd']));
 
-        $subList = $applyTahun(SubKegiatanBl::where('active', 1))
-            ->select('nama_skpd', 'nama_sub_skpd', 'kode_sub_skpd', 'id_sub_skpd', DB::raw('count(*) as total_sub_keg'), DB::raw('sum(pagu) as total_pagu'))
-            ->groupBy('nama_skpd', 'nama_sub_skpd', 'kode_sub_skpd', 'id_sub_skpd')
-            ->orderBy('nama_sub_skpd')
+        $subQuery = SubKegiatanBl::query()
+            ->from('data_sub_keg_bl as skb')
+            ->leftJoinSub($rkaSubQuery, 'rka_sum', function ($join) {
+                $join->on('skb.kode_sbl', '=', 'rka_sum.kode_sbl')
+                    ->on('skb.tahun_anggaran', '=', 'rka_sum.tahun_anggaran');
+            })
+            ->where('skb.active', 1);
+        if ($filterTahun) {
+            $subQuery->where('skb.tahun_anggaran', $filterTahun);
+        }
+
+        $subList = $subQuery
+            ->select(
+                'skb.nama_skpd',
+                'skb.nama_sub_skpd',
+                'skb.kode_sub_skpd',
+                'skb.id_sub_skpd',
+                DB::raw('count(*) as total_sub_keg'),
+                DB::raw('COALESCE(SUM(COALESCE(rka_sum.total_rka, 0)), 0) as total_pagu')
+            )
+            ->groupBy('skb.nama_skpd', 'skb.nama_sub_skpd', 'skb.kode_sub_skpd', 'skb.id_sub_skpd')
+            ->orderBy('skb.nama_sub_skpd')
             ->get();
 
         return response()->json([
@@ -177,25 +234,34 @@ class DataManagementController extends Controller
     public function getSkpdHierarchy(Request $request)
     {
         $tahun = $request->input('tahun_anggaran');
-        $query = SubKegiatanBl::where('active', 1);
+        $rkaSubQuery = $this->buildRkaSumSubquery($tahun);
+
+        $query = SubKegiatanBl::query()
+            ->from('data_sub_keg_bl as skb')
+            ->leftJoinSub($rkaSubQuery, 'rka_sum', function ($join) {
+                $join->on('skb.kode_sbl', '=', 'rka_sum.kode_sbl')
+                    ->on('skb.tahun_anggaran', '=', 'rka_sum.tahun_anggaran');
+            })
+            ->where('skb.active', 1);
+
         if ($tahun && $tahun !== 'all') {
-            $query->where('tahun_anggaran', (int) $tahun);
+            $query->where('skb.tahun_anggaran', (int) $tahun);
         }
 
         $rows = $query
             ->select(
-                'kode_skpd',
-                'nama_skpd',
-                'id_skpd',
-                'kode_sub_skpd',
-                'nama_sub_skpd',
-                'id_sub_skpd',
+                'skb.kode_skpd',
+                'skb.nama_skpd',
+                'skb.id_skpd',
+                'skb.kode_sub_skpd',
+                'skb.nama_sub_skpd',
+                'skb.id_sub_skpd',
                 DB::raw('count(*) as count_sub'),
-                DB::raw('sum(pagu) as total_pagu')
+                DB::raw('COALESCE(SUM(COALESCE(rka_sum.total_rka, 0)), 0) as total_pagu')
             )
-            ->groupBy('kode_skpd', 'nama_skpd', 'id_skpd', 'kode_sub_skpd', 'nama_sub_skpd', 'id_sub_skpd')
-            ->orderBy('kode_skpd')
-            ->orderBy('kode_sub_skpd')
+            ->groupBy('skb.kode_skpd', 'skb.nama_skpd', 'skb.id_skpd', 'skb.kode_sub_skpd', 'skb.nama_sub_skpd', 'skb.id_sub_skpd')
+            ->orderBy('skb.kode_skpd')
+            ->orderBy('skb.kode_sub_skpd')
             ->get();
 
         $hierarchy = [];
