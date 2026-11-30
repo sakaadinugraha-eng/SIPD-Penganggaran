@@ -89,7 +89,7 @@ class SipdSyncController extends Controller
             $durationMs = (int) round((microtime(true) - $startTime) * 1000);
             $payload = method_exists($response, 'getData') ? $response->getData(true) : [];
             $isSuccess = ($payload['status'] ?? 'success') === 'success';
-            $processed = (int) ($payload['processed'] ?? $payload['count'] ?? $payload['total'] ?? 1);
+            $processed = (int) ($payload['processed'] ?? $payload['saved_batch'] ?? $payload['saved_rka'] ?? $payload['saved_skpd'] ?? $payload['count'] ?? $payload['total'] ?? 1);
             $failed = (int) ($payload['failed'] ?? 0);
 
             SystemLogService::logSync([
@@ -104,6 +104,7 @@ class SipdSyncController extends Controller
                 'source' => 'extension',
                 'ip_address' => $request->ip(),
                 'duration_ms' => $durationMs,
+                'coalesce_seconds' => 120,
             ]);
 
             SystemLogService::logActivity([
@@ -113,6 +114,7 @@ class SipdSyncController extends Controller
                 'status' => $isSuccess ? 'success' : 'error',
                 'tahun_anggaran' => $tahun,
                 'actor' => 'Chrome Extension',
+                'coalesce_seconds' => 120,
             ]);
 
             return $response;

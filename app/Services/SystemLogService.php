@@ -36,18 +36,50 @@ class SystemLogService
             if (!Schema::hasTable('sync_logs')) {
                 return;
             }
+
+            $action = $data['action'] ?? 'unknown';
+            $tahun = isset($data['tahun_anggaran']) ? (int) $data['tahun_anggaran'] : null;
+            $status = $data['status'] ?? 'success';
+            $source = $data['source'] ?? 'extension';
+            $processedCount = (int) ($data['processed_count'] ?? 0);
+            $failedCount = (int) ($data['failed_count'] ?? 0);
+            $durationMs = isset($data['duration_ms']) ? (int) $data['duration_ms'] : null;
+            $coalesceSeconds = (int) ($data['coalesce_seconds'] ?? 0);
+
+            if ($coalesceSeconds > 0) {
+                $existing = SyncLog::where('action', $action)
+                    ->where('tahun_anggaran', $tahun)
+                    ->where('status', $status)
+                    ->where('source', $source)
+                    ->where('updated_at', '>=', now()->subSeconds($coalesceSeconds))
+                    ->orderByDesc('id')
+                    ->first();
+
+                if ($existing) {
+                    $existing->processed_count += $processedCount;
+                    $existing->failed_count += $failedCount;
+                    $existing->duration_ms = ($existing->duration_ms ?? 0) + ($durationMs ?? 0);
+                    $existing->message = $data['message'] ?? $existing->message;
+                    $existing->error_detail = $data['error_detail'] ?? $existing->error_detail;
+                    $existing->created_at = now();
+                    $existing->save();
+                    self::invalidateDashboardCache();
+                    return;
+                }
+            }
+
             SyncLog::create([
-                'action' => $data['action'] ?? 'unknown',
+                'action' => $action,
                 'data_type' => $data['data_type'] ?? null,
-                'tahun_anggaran' => isset($data['tahun_anggaran']) ? (int) $data['tahun_anggaran'] : null,
-                'status' => $data['status'] ?? 'success',
-                'processed_count' => (int) ($data['processed_count'] ?? 0),
-                'failed_count' => (int) ($data['failed_count'] ?? 0),
+                'tahun_anggaran' => $tahun,
+                'status' => $status,
+                'processed_count' => $processedCount,
+                'failed_count' => $failedCount,
                 'message' => $data['message'] ?? null,
                 'error_detail' => $data['error_detail'] ?? null,
-                'source' => $data['source'] ?? 'extension',
+                'source' => $source,
                 'ip_address' => $data['ip_address'] ?? null,
-                'duration_ms' => isset($data['duration_ms']) ? (int) $data['duration_ms'] : null,
+                'duration_ms' => $durationMs,
             ]);
             self::invalidateDashboardCache();
         } catch (\Throwable $e) {
@@ -61,13 +93,40 @@ class SystemLogService
             if (!Schema::hasTable('activity_logs')) {
                 return;
             }
+
+            $category = $data['category'] ?? 'system';
+            $title = $data['title'] ?? 'Aktivitas Sistem';
+            $status = $data['status'] ?? 'info';
+            $tahun = isset($data['tahun_anggaran']) ? (int) $data['tahun_anggaran'] : null;
+            $actor = $data['actor'] ?? null;
+            $coalesceSeconds = (int) ($data['coalesce_seconds'] ?? 0);
+
+            if ($coalesceSeconds > 0) {
+                $existing = ActivityLog::where('category', $category)
+                    ->where('title', $title)
+                    ->where('status', $status)
+                    ->where('tahun_anggaran', $tahun)
+                    ->where('actor', $actor)
+                    ->where('updated_at', '>=', now()->subSeconds($coalesceSeconds))
+                    ->orderByDesc('id')
+                    ->first();
+
+                if ($existing) {
+                    $existing->description = $data['description'] ?? $existing->description;
+                    $existing->created_at = now();
+                    $existing->save();
+                    self::invalidateDashboardCache();
+                    return;
+                }
+            }
+
             ActivityLog::create([
-                'category' => $data['category'] ?? 'system',
-                'title' => $data['title'] ?? 'Aktivitas Sistem',
+                'category' => $category,
+                'title' => $title,
                 'description' => $data['description'] ?? null,
-                'status' => $data['status'] ?? 'info',
-                'tahun_anggaran' => isset($data['tahun_anggaran']) ? (int) $data['tahun_anggaran'] : null,
-                'actor' => $data['actor'] ?? null,
+                'status' => $status,
+                'tahun_anggaran' => $tahun,
+                'actor' => $actor,
             ]);
             self::invalidateDashboardCache();
         } catch (\Throwable $e) {
