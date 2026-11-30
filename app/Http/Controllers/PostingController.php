@@ -24,15 +24,32 @@ class PostingController extends Controller
             ->orderBy('id', 'desc')
             ->get();
 
+        // Pastikan total_belanja & surplus_defisit tiap sesi memakai akumulasi real posting_rka
+        if ($sessions->isNotEmpty()) {
+            $postingRkaSums = DB::table('posting_rka')
+                ->whereIn('posting_id', $sessions->pluck('id'))
+                ->select('posting_id', DB::raw('COALESCE(SUM(total_harga), 0) as total_rka'))
+                ->groupBy('posting_id')
+                ->pluck('total_rka', 'posting_id');
+
+            foreach ($sessions as $s) {
+                if (isset($postingRkaSums[$s->id])) {
+                    $realBelanja = (float) $postingRkaSums[$s->id];
+                    $s->total_belanja = $realBelanja;
+                    $s->surplus_defisit = (float) $s->total_pendapatan - $realBelanja;
+                }
+            }
+        }
+
         $tahapanList = PostingTahapan::where('tahun_anggaran', $tahun)
             ->orderBy('urutan', 'asc')
             ->orderBy('id', 'asc')
             ->get();
 
-        // Hitung statistik data aktif saat ini untuk komparasi
-        $activeBelanja = (float) DB::table('data_sub_keg_bl')
+        // Hitung statistik data aktif saat ini untuk komparasi (real sum RKA)
+        $activeBelanja = (float) DB::table('data_rka')
             ->where('tahun_anggaran', $tahun)
-            ->sum('pagu');
+            ->sum('total_harga');
 
         $activePendapatan = (float) DB::table('data_pendapatan')
             ->where('tahun_anggaran', $tahun)
@@ -110,8 +127,8 @@ class PostingController extends Controller
         $postedBy = $user ? $user->name : 'Administrator';
         $namaPosting = !empty($validated['nama_posting']) ? $validated['nama_posting'] : $validated['tahap'];
 
-        // Hitung total dari data aktif
-        $totalBelanja = (float) DB::table('data_sub_keg_bl')->where('tahun_anggaran', $tahun)->sum('pagu');
+        // Hitung total dari data aktif (belanja dari real sum data_rka)
+        $totalBelanja = (float) DB::table('data_rka')->where('tahun_anggaran', $tahun)->sum('total_harga');
         $totalPendapatan = (float) DB::table('data_pendapatan')->where('tahun_anggaran', $tahun)->sum('total');
 
         $totalPenerimaan = (float) DB::table('data_pembiayaan')->where('tahun_anggaran', $tahun)->where('tipe', 'penerimaan')->sum('total');
@@ -288,8 +305,8 @@ class PostingController extends Controller
         $tahun = $session->tahun_anggaran;
         $user = $request->user();
 
-        // Hitung total dari data aktif terbaru
-        $totalBelanja = (float) DB::table('data_sub_keg_bl')->where('tahun_anggaran', $tahun)->sum('pagu');
+        // Hitung total dari data aktif terbaru (belanja dari real sum data_rka)
+        $totalBelanja = (float) DB::table('data_rka')->where('tahun_anggaran', $tahun)->sum('total_harga');
         $totalPendapatan = (float) DB::table('data_pendapatan')->where('tahun_anggaran', $tahun)->sum('total');
 
         $totalPenerimaan = (float) DB::table('data_pembiayaan')->where('tahun_anggaran', $tahun)->where('tipe', 'penerimaan')->sum('total');
@@ -632,18 +649,24 @@ class PostingController extends Controller
     {
         $session = PostingSession::findOrFail($id);
 
-        // Rekapitulasi per SKPD dalam postingan ini
-        $skpdBelanja = DB::table('posting_sub_keg_bl')
+        $postingRkaSum = DB::table('posting_rka')
             ->where('posting_id', $id)
+            ->select('kode_sbl', DB::raw('COALESCE(SUM(total_harga), 0) as total_rka'))
+            ->groupBy('kode_sbl');
+
+        // Rekapitulasi per SKPD dalam postingan ini (real sum posting_rka)
+        $skpdBelanja = DB::table('posting_sub_keg_bl as psk')
+            ->leftJoinSub($postingRkaSum, 'rka_sum', fn ($join) => $join->on('psk.kode_sbl', '=', 'rka_sum.kode_sbl'))
+            ->where('psk.posting_id', $id)
             ->select(
-                'id_skpd',
-                'kode_skpd',
-                'nama_skpd',
+                'psk.id_skpd',
+                'psk.kode_skpd',
+                'psk.nama_skpd',
                 DB::raw('COUNT(*) as total_sub_kegiatan'),
-                DB::raw('SUM(pagu) as total_pagu')
+                DB::raw('COALESCE(SUM(COALESCE(rka_sum.total_rka, 0)), 0) as total_pagu')
             )
-            ->groupBy('id_skpd', 'kode_skpd', 'nama_skpd')
-            ->orderBy('kode_skpd')
+            ->groupBy('psk.id_skpd', 'psk.kode_skpd', 'psk.nama_skpd')
+            ->orderBy('psk.kode_skpd')
             ->get();
 
         // Rekapitulasi Pendapatan per SKPD dalam postingan ini
@@ -787,40 +810,57 @@ class PostingController extends Controller
             });
         }
 
-        $base = (clone $query)->select(
-            'id_skpd',
-            'kode_skpd',
-            'nama_skpd',
+        $postingRkaSum = DB::table('posting_rka')
+            ->where('posting_id', $postingId)
+            ->select('kode_sbl', DB::raw('COALESCE(SUM(total_harga), 0) as total_rka'))
+            ->groupBy('kode_sbl');
+
+        $baseQuery = DB::table('posting_sub_keg_bl as psk')
+            ->leftJoinSub($postingRkaSum, 'rka_sum', fn ($join) => $join->on('psk.kode_sbl', '=', 'rka_sum.kode_sbl'))
+            ->where('psk.posting_id', $postingId);
+
+        if ($search !== '') {
+            $baseQuery->where(function ($q) use ($search) {
+                $q->where('psk.kode_skpd', 'like', "%{$search}%")
+                  ->orWhere('psk.nama_skpd', 'like', "%{$search}%");
+            });
+        }
+
+        $base = $baseQuery->select(
+            'psk.id_skpd',
+            'psk.kode_skpd',
+            'psk.nama_skpd',
             DB::raw('COUNT(*) as total_sub_kegiatan'),
-            DB::raw('SUM(pagu) as total_pagu')
-        )->groupBy('id_skpd', 'kode_skpd', 'nama_skpd')
-         ->orderBy('kode_skpd');
+            DB::raw('COALESCE(SUM(COALESCE(rka_sum.total_rka, 0)), 0) as total_pagu')
+        )->groupBy('psk.id_skpd', 'psk.kode_skpd', 'psk.nama_skpd')
+         ->orderBy('psk.kode_skpd');
 
         $totalSkpd = DB::table('posting_sub_keg_bl')
             ->where('posting_id', $postingId)
             ->distinct('id_skpd')
             ->count('id_skpd');
 
-        $totalPagu = (float) DB::table('posting_sub_keg_bl')
+        $totalPagu = (float) DB::table('posting_rka')
             ->where('posting_id', $postingId)
-            ->sum('pagu');
+            ->sum('total_harga');
 
         // Struktur hirarki parent SKPD + sub-unit (Kantor Induk, RSUD, Puskesmas)
-        $hierarchyRows = DB::table('posting_sub_keg_bl')
-            ->where('posting_id', $postingId)
+        $hierarchyRows = DB::table('posting_sub_keg_bl as psk')
+            ->leftJoinSub($postingRkaSum, 'rka_sum', fn ($join) => $join->on('psk.kode_sbl', '=', 'rka_sum.kode_sbl'))
+            ->where('psk.posting_id', $postingId)
             ->select(
-                'kode_skpd',
-                'nama_skpd',
-                'id_skpd',
-                'kode_sub_skpd',
-                'nama_sub_skpd',
-                'id_sub_skpd',
+                'psk.kode_skpd',
+                'psk.nama_skpd',
+                'psk.id_skpd',
+                'psk.kode_sub_skpd',
+                'psk.nama_sub_skpd',
+                'psk.id_sub_skpd',
                 DB::raw('COUNT(*) as count_sub'),
-                DB::raw('SUM(pagu) as total_pagu')
+                DB::raw('COALESCE(SUM(COALESCE(rka_sum.total_rka, 0)), 0) as total_pagu')
             )
-            ->groupBy('kode_skpd', 'nama_skpd', 'id_skpd', 'kode_sub_skpd', 'nama_sub_skpd', 'id_sub_skpd')
-            ->orderBy('kode_skpd')
-            ->orderBy('kode_sub_skpd')
+            ->groupBy('psk.kode_skpd', 'psk.nama_skpd', 'psk.id_skpd', 'psk.kode_sub_skpd', 'psk.nama_sub_skpd', 'psk.id_sub_skpd')
+            ->orderBy('psk.kode_skpd')
+            ->orderBy('psk.kode_sub_skpd')
             ->get();
 
         $hierarchyMap = [];
