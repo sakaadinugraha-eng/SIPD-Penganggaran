@@ -150,15 +150,14 @@ export default function PostingData({ tahunAnggaran = '2026' }) {
       if (json.status === 'success') {
         setSessions(json.data.sessions || []);
         setActiveStats(json.data.active_stats || null);
-        if (json.data.tahapan && json.data.tahapan.length > 0) {
-          setTahapanList(json.data.tahapan);
-          setFormData(prev => ({
-            ...prev,
-            tahap: prev.tahap && json.data.tahapan.some(t => t.nama_tahap === prev.tahap)
-              ? prev.tahap 
-              : json.data.tahapan[0].nama_tahap
-          }));
-        }
+        const tahapan = json.data.tahapan || [];
+        setTahapanList(tahapan);
+        setFormData(prev => ({
+          ...prev,
+          tahap: prev.tahap && tahapan.some(t => t.nama_tahap === prev.tahap)
+            ? prev.tahap
+            : (tahapan[0]?.nama_tahap || '')
+        }));
       }
     } catch (err) {
       console.error(err);
@@ -170,7 +169,8 @@ export default function PostingData({ tahunAnggaran = '2026' }) {
 
   const fetchTahapan = async () => {
     try {
-      const res = await fetch('/api/posting/tahapan');
+      const params = new URLSearchParams({ tahun: String(tahunAnggaran) });
+      const res = await fetch(`/api/posting/tahapan?${params.toString()}`);
       const json = await res.json();
       if (json.status === 'success') {
         setTahapanList(json.data || []);
@@ -193,7 +193,11 @@ export default function PostingData({ tahunAnggaran = '2026' }) {
           'Content-Type': 'application/json',
           'X-Requested-With': 'XMLHttpRequest'
         },
-        body: JSON.stringify({ nama_tahap: nama.trim(), keterangan })
+        body: JSON.stringify({
+          tahun_anggaran: Number(tahunAnggaran),
+          nama_tahap: nama.trim(),
+          keterangan
+        })
       });
       const json = await res.json();
       if (json.status === 'success') {
@@ -1407,7 +1411,7 @@ export default function PostingData({ tahunAnggaran = '2026' }) {
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">Kelola Tahapan Anggaran</h3>
-                  <p className="text-[11px] text-slate-500">Sesuaikan pilihan tahapan untuk posting data</p>
+                  <p className="text-[11px] text-slate-500">Sesuaikan pilihan tahapan untuk posting data TA {tahunAnggaran}</p>
                 </div>
               </div>
               <button 

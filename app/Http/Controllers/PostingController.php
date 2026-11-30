@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use App\Models\PostingSession;
 use App\Models\PostingTahapan;
 use App\Models\DataUnit;
@@ -23,7 +24,10 @@ class PostingController extends Controller
             ->orderBy('id', 'desc')
             ->get();
 
-        $tahapanList = PostingTahapan::orderBy('urutan', 'asc')->orderBy('id', 'asc')->get();
+        $tahapanList = PostingTahapan::where('tahun_anggaran', $tahun)
+            ->orderBy('urutan', 'asc')
+            ->orderBy('id', 'asc')
+            ->get();
 
         // Hitung statistik data aktif saat ini untuk komparasi
         $activeBelanja = (float) DB::table('data_sub_keg_bl')
@@ -34,17 +38,13 @@ class PostingController extends Controller
             ->where('tahun_anggaran', $tahun)
             ->sum('total');
 
-        $pembiayaanTahun = DB::table('data_pembiayaan')->where('tahun_anggaran', $tahun)->exists()
-            ? $tahun
-            : (DB::table('data_pembiayaan')->max('tahun_anggaran') ?? $tahun);
-
         $activePenerimaan = (float) DB::table('data_pembiayaan')
-            ->where('tahun_anggaran', $pembiayaanTahun)
+            ->where('tahun_anggaran', $tahun)
             ->where('tipe', 'penerimaan')
             ->sum('total');
 
         $activePengeluaran = (float) DB::table('data_pembiayaan')
-            ->where('tahun_anggaran', $pembiayaanTahun)
+            ->where('tahun_anggaran', $tahun)
             ->where('tipe', 'pengeluaran')
             ->sum('total');
 
@@ -114,12 +114,8 @@ class PostingController extends Controller
         $totalBelanja = (float) DB::table('data_sub_keg_bl')->where('tahun_anggaran', $tahun)->sum('pagu');
         $totalPendapatan = (float) DB::table('data_pendapatan')->where('tahun_anggaran', $tahun)->sum('total');
 
-        $pembiayaanTahun = DB::table('data_pembiayaan')->where('tahun_anggaran', $tahun)->exists()
-            ? $tahun
-            : (DB::table('data_pembiayaan')->max('tahun_anggaran') ?? $tahun);
-
-        $totalPenerimaan = (float) DB::table('data_pembiayaan')->where('tahun_anggaran', $pembiayaanTahun)->where('tipe', 'penerimaan')->sum('total');
-        $totalPengeluaran = (float) DB::table('data_pembiayaan')->where('tahun_anggaran', $pembiayaanTahun)->where('tipe', 'pengeluaran')->sum('total');
+        $totalPenerimaan = (float) DB::table('data_pembiayaan')->where('tahun_anggaran', $tahun)->where('tipe', 'penerimaan')->sum('total');
+        $totalPengeluaran = (float) DB::table('data_pembiayaan')->where('tahun_anggaran', $tahun)->where('tipe', 'pengeluaran')->sum('total');
         $pembiayaanNetto = $totalPenerimaan - $totalPengeluaran;
         $surplusDefisit = $totalPendapatan - $totalBelanja;
 
@@ -127,7 +123,7 @@ class PostingController extends Controller
         $subKegCount = DB::table('data_sub_keg_bl')->where('tahun_anggaran', $tahun)->count();
         $rkaCount = DB::table('data_rka')->where('tahun_anggaran', $tahun)->count();
         $pendapatanCount = DB::table('data_pendapatan')->where('tahun_anggaran', $tahun)->count();
-        $pembiayaanCount = DB::table('data_pembiayaan')->where('tahun_anggaran', $pembiayaanTahun)->count();
+        $pembiayaanCount = DB::table('data_pembiayaan')->where('tahun_anggaran', $tahun)->count();
 
         DB::beginTransaction();
         try {
@@ -256,7 +252,7 @@ class PostingController extends Controller
                     ?, NOW(), NOW()
                 FROM data_pembiayaan 
                 WHERE tahun_anggaran = ?
-            ", [$postingId, $tahun, $pembiayaanTahun]);
+            ", [$postingId, $tahun, $tahun]);
 
             DB::commit();
 
@@ -296,12 +292,8 @@ class PostingController extends Controller
         $totalBelanja = (float) DB::table('data_sub_keg_bl')->where('tahun_anggaran', $tahun)->sum('pagu');
         $totalPendapatan = (float) DB::table('data_pendapatan')->where('tahun_anggaran', $tahun)->sum('total');
 
-        $pembiayaanTahun = DB::table('data_pembiayaan')->where('tahun_anggaran', $tahun)->exists()
-            ? $tahun
-            : (DB::table('data_pembiayaan')->max('tahun_anggaran') ?? $tahun);
-
-        $totalPenerimaan = (float) DB::table('data_pembiayaan')->where('tahun_anggaran', $pembiayaanTahun)->where('tipe', 'penerimaan')->sum('total');
-        $totalPengeluaran = (float) DB::table('data_pembiayaan')->where('tahun_anggaran', $pembiayaanTahun)->where('tipe', 'pengeluaran')->sum('total');
+        $totalPenerimaan = (float) DB::table('data_pembiayaan')->where('tahun_anggaran', $tahun)->where('tipe', 'penerimaan')->sum('total');
+        $totalPengeluaran = (float) DB::table('data_pembiayaan')->where('tahun_anggaran', $tahun)->where('tipe', 'pengeluaran')->sum('total');
         $pembiayaanNetto = $totalPenerimaan - $totalPengeluaran;
         $surplusDefisit = $totalPendapatan - $totalBelanja;
 
@@ -309,7 +301,7 @@ class PostingController extends Controller
         $subKegCount = DB::table('data_sub_keg_bl')->where('tahun_anggaran', $tahun)->count();
         $rkaCount = DB::table('data_rka')->where('tahun_anggaran', $tahun)->count();
         $pendapatanCount = DB::table('data_pendapatan')->where('tahun_anggaran', $tahun)->count();
-        $pembiayaanCount = DB::table('data_pembiayaan')->where('tahun_anggaran', $pembiayaanTahun)->count();
+        $pembiayaanCount = DB::table('data_pembiayaan')->where('tahun_anggaran', $tahun)->count();
 
         DB::beginTransaction();
         try {
@@ -418,7 +410,7 @@ class PostingController extends Controller
                     ?, NOW(), NOW()
                 FROM data_pembiayaan 
                 WHERE tahun_anggaran = ?
-            ", [$id, $tahun, $pembiayaanTahun]);
+            ", [$id, $tahun, $tahun]);
 
             // Update metadata sesi posting
             $session->update([
@@ -711,9 +703,14 @@ class PostingController extends Controller
     /**
      * Dapatkan daftar tahapan posting
      */
-    public function getTahapan()
+    public function getTahapan(Request $request)
     {
-        $tahapan = PostingTahapan::orderBy('urutan', 'asc')->orderBy('id', 'asc')->get();
+        $tahun = (int) $request->query('tahun', 2027);
+        $tahapan = PostingTahapan::where('tahun_anggaran', $tahun)
+            ->orderBy('urutan', 'asc')
+            ->orderBy('id', 'asc')
+            ->get();
+
         return response()->json([
             'status' => 'success',
             'data' => $tahapan
@@ -725,15 +722,25 @@ class PostingController extends Controller
      */
     public function storeTahapan(Request $request)
     {
+        $tahun = (int) $request->input('tahun_anggaran', 2027);
+
         $validated = $request->validate([
-            'nama_tahap' => 'required|string|max:150|unique:master_tahapan_posting,nama_tahap',
+            'tahun_anggaran' => 'nullable|integer',
+            'nama_tahap' => [
+                'required',
+                'string',
+                'max:150',
+                Rule::unique('master_tahapan_posting', 'nama_tahap')
+                    ->where(fn ($query) => $query->where('tahun_anggaran', $tahun)),
+            ],
             'keterangan' => 'nullable|string',
             'urutan' => 'nullable|integer',
         ]);
 
-        $maxUrutan = PostingTahapan::max('urutan') ?? 0;
+        $maxUrutan = PostingTahapan::where('tahun_anggaran', $tahun)->max('urutan') ?? 0;
 
         $tahapan = PostingTahapan::create([
+            'tahun_anggaran' => $tahun,
             'nama_tahap' => trim($validated['nama_tahap']),
             'keterangan' => $validated['keterangan'] ?? null,
             'urutan' => $validated['urutan'] ?? ($maxUrutan + 1),
@@ -742,7 +749,7 @@ class PostingController extends Controller
 
         return response()->json([
             'status' => 'success',
-            'message' => 'Tahapan baru "' . $tahapan->nama_tahap . '" berhasil ditambahkan.',
+            'message' => 'Tahapan baru "' . $tahapan->nama_tahap . '" (TA ' . $tahun . ') berhasil ditambahkan.',
             'data' => $tahapan
         ]);
     }

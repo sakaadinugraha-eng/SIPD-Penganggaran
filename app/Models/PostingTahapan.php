@@ -10,6 +10,7 @@ class PostingTahapan extends Model
     protected $guarded = [];
 
     protected $casts = [
+        'tahun_anggaran' => 'integer',
         'is_default' => 'boolean',
         'urutan' => 'integer',
     ];
