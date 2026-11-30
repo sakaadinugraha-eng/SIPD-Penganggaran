@@ -51,20 +51,64 @@ import LaporanPerbup from './pages/LaporanPerbup';
 import ImportDatabase from './pages/ImportDatabase';
 import { Toaster, toast } from 'react-hot-toast';
 
+const VALID_TABS = new Set([
+  'dashboard',
+  'skpd',
+  'subkegiatan',
+  'pendapatan',
+  'pembiayaan',
+  'posting',
+  'laporan-perbup',
+  'master-skpd',
+  'master-akun',
+  'sumber-dana',
+  'users',
+  'kosongkan',
+  'import-db',
+]);
+
+function getInitialActiveTab() {
+  try {
+    const hashTab = window.location.hash.replace(/^#\/?/, '').trim();
+    if (VALID_TABS.has(hashTab)) return hashTab;
+    const savedTab = localStorage.getItem('sipd_active_tab');
+    if (savedTab && VALID_TABS.has(savedTab)) return savedTab;
+  } catch {}
+  return 'dashboard';
+}
+
 function App() {
   const [user, setUser] = useState(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
-  const [activeTab, setActiveTab] = useState('dashboard');
+  const [activeTab, setActiveTab] = useState(getInitialActiveTab);
   const [stats, setStats] = useState(null);
   const [statsLoading, setStatsLoading] = useState(true);
   const [statsError, setStatsError] = useState(null);
   const [skpdList, setSkpdList] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
-  const [selectedSkpdFilter, setSelectedSkpdFilter] = useState('all');
-  const [selectedSubUnitFilter, setSelectedSubUnitFilter] = useState('all');
+  const [selectedSkpdFilter, setSelectedSkpdFilter] = useState(() => {
+    try {
+      return sessionStorage.getItem('sipd_selected_skpd') || 'all';
+    } catch {
+      return 'all';
+    }
+  });
+  const [selectedSubUnitFilter, setSelectedSubUnitFilter] = useState(() => {
+    try {
+      return sessionStorage.getItem('sipd_selected_subunit') || 'all';
+    } catch {
+      return 'all';
+    }
+  });
   const [printViewSubKegiatanId, setPrintViewSubKegiatanId] = useState(null);
   const [printViewMode, setPrintViewMode] = useState('rincian'); // 'rincian' | 'paket'
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem('sipd_sidebar_collapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [tahunAnggaran, setTahunAnggaran] = useState(() => {
     try {
@@ -153,6 +197,42 @@ function App() {
     checkAuth();
   }, []);
 
+  // Sinkronkan activeTab dengan URL hash & localStorage agar tahan F5 dan tombol Back/Forward browser
+  useEffect(() => {
+    try {
+      localStorage.setItem('sipd_active_tab', activeTab);
+    } catch {}
+    const targetHash = `#${activeTab}`;
+    if (window.location.hash !== targetHash) {
+      window.location.hash = targetHash;
+    }
+  }, [activeTab]);
+
+  useEffect(() => {
+    const handleHashChange = () => {
+      const hashTab = window.location.hash.replace(/^#\/?/, '').trim();
+      if (VALID_TABS.has(hashTab)) {
+        setPrintViewSubKegiatanId(null);
+        setActiveTab(hashTab);
+      }
+    };
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('sipd_sidebar_collapsed', String(collapsed));
+    } catch {}
+  }, [collapsed]);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem('sipd_selected_skpd', selectedSkpdFilter);
+      sessionStorage.setItem('sipd_selected_subunit', selectedSubUnitFilter);
+    } catch {}
+  }, [selectedSkpdFilter, selectedSubUnitFilter]);
+
   useEffect(() => {
     if (user) {
       fetchAvailableYears();
@@ -177,6 +257,13 @@ function App() {
     try {
       await fetch('/api/logout', { method: 'POST' });
     } catch (e) {}
+    try {
+      localStorage.removeItem('sipd_active_tab');
+      sessionStorage.removeItem('sipd_selected_skpd');
+      sessionStorage.removeItem('sipd_selected_subunit');
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    } catch {}
+    setActiveTab('dashboard');
     setUser(null);
   };
 
