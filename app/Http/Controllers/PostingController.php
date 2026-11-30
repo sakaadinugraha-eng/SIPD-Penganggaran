@@ -66,7 +66,7 @@ class PostingController extends Controller
             ->count();
 
         $activePembiayaanCount = DB::table('data_pembiayaan')
-            ->where('tahun_anggaran', $pembiayaanTahun)
+            ->where('tahun_anggaran', $tahun)
             ->count();
 
         $activeStats = [
