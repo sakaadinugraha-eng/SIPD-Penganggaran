@@ -21,7 +21,7 @@ class LaporanController extends Controller
     {
         $tahun = (int) $request->query('tahun_anggaran', date('Y'));
         $ver = SystemLogService::getCacheVersion();
-        $cacheKey = "laporan_perbup_options_v2:v{$ver}:{$tahun}";
+        $cacheKey = "laporan_perbup_options_v3:v{$ver}:{$tahun}";
 
         $payload = $this->rememberReportCache($cacheKey, now()->addMinutes(30), function () use ($tahun) {
             return $this->buildPerbupOptionsPayload($tahun);
@@ -239,6 +239,7 @@ class LaporanController extends Controller
             'sumber_danas' => $sumberDanas,
             'kode_rekenings' => $kodeRekenings,
             'sync_history' => $syncHistory,
+            'skpd_last_updates' => $this->buildSkpdLastUpdates($tahun),
         ];
     }
 
@@ -1071,5 +1072,141 @@ class LaporanController extends Controller
 
         usort($anomalies, fn ($a, $b) => abs($b['selisih']) <=> abs($a['selisih']));
         return array_slice($anomalies, 0, 100);
+    }
+
+    /**
+     * Ambil daftar SKPD beserta waktu & pengguna perubahan rincian SIPD paling baru (terdepan)
+     * pada data aktif tahun anggaran berjalan.
+     */
+    protected function buildSkpdLastUpdates(int $tahun): array
+    {
+        $subs = DB::table('data_sub_keg_bl')
+            ->where('tahun_anggaran', $tahun)
+            ->where('active', 1)
+            ->get(['kode_sbl', 'kode_skpd', 'nama_skpd', 'kode_sub_skpd', 'nama_sub_skpd']);
+
+        $sblToUnit = [];
+        $skpdMap = [];
+
+        foreach ($subs as $sub) {
+            $unit = $this->resolveReportUnit($sub);
+            if ($unit === null) {
+                continue;
+            }
+            $sblToUnit[$sub->kode_sbl] = $unit;
+            if (!isset($skpdMap[$unit['key']])) {
+                $skpdMap[$unit['key']] = [
+                    'kode_skpd' => $unit['kode'],
+                    'nama_skpd' => $unit['nama'],
+                    'diubah_pada' => '',
+                    'diubah_oleh' => '',
+                    'sort_key' => '',
+                ];
+            }
+        }
+
+        if (!empty($sblToUnit)) {
+            $rkaCursor = DB::table('data_rka')
+                ->where('tahun_anggaran', $tahun)
+                ->where('active', 1)
+                ->select([
+                    'kode_sbl',
+                    'updateddate',
+                    'updatedtime',
+                    'updated_user',
+                    'createddate',
+                    'createdtime',
+                    'created_user',
+                ])
+                ->cursor();
+
+            foreach ($rkaCursor as $r) {
+                $unit = $sblToUnit[$r->kode_sbl] ?? null;
+                if ($unit === null) {
+                    continue;
+                }
+
+                $rawDate = trim((string) ($r->updateddate ?? ''));
+                $rawTime = trim((string) ($r->updatedtime ?? ''));
+                $rawUser = trim((string) ($r->updated_user ?? ''));
+
+                if ($rawDate === '') {
+                    $rawDate = trim((string) ($r->createddate ?? ''));
+                    $rawTime = trim((string) ($r->createdtime ?? ''));
+                    $rawUser = trim((string) ($r->created_user ?? ''));
+                }
+
+                $parsed = $this->parseSipdTimestamp($rawDate, $rawTime);
+                if ($parsed === null) {
+                    continue;
+                }
+
+                $key = $unit['key'];
+                $currentSort = $skpdMap[$key]['sort_key'];
+                if (
+                    $currentSort === '' ||
+                    $parsed['sort_key'] > $currentSort ||
+                    ($parsed['sort_key'] === $currentSort && $skpdMap[$key]['diubah_oleh'] === '' && $rawUser !== '')
+                ) {
+                    $skpdMap[$key]['sort_key'] = $parsed['sort_key'];
+                    $skpdMap[$key]['diubah_pada'] = $parsed['display'];
+                    $skpdMap[$key]['diubah_oleh'] = $rawUser;
+                }
+            }
+        }
+
+        $result = array_values($skpdMap);
+        usort($result, function ($a, $b) {
+            $aHas = $a['sort_key'] !== '';
+            $bHas = $b['sort_key'] !== '';
+            if ($aHas !== $bHas) {
+                return $aHas ? -1 : 1;
+            }
+            if ($aHas && $a['sort_key'] !== $b['sort_key']) {
+                return strcmp($b['sort_key'], $a['sort_key']);
+            }
+            return strnatcasecmp($a['kode_skpd'], $b['kode_skpd']);
+        });
+
+        return $result;
+    }
+
+    protected function parseSipdTimestamp(string $dateStr, string $timeStr): ?array
+    {
+        $dateStr = trim($dateStr);
+        $timeStr = trim($timeStr);
+        if ($dateStr === '') {
+            return null;
+        }
+
+        $isoDate = null;
+        $displayDate = $dateStr;
+
+        if (preg_match('/^(\d{2})-(\d{2})-(\d{4})$/', $dateStr, $m)) {
+            $isoDate = "{$m[3]}-{$m[2]}-{$m[1]}";
+            $displayDate = "{$m[1]}-{$m[2]}-{$m[3]}";
+        } elseif (preg_match('/^(\d{4})-(\d{2})-(\d{2})/', $dateStr, $m)) {
+            $isoDate = "{$m[1]}-{$m[2]}-{$m[3]}";
+            $displayDate = "{$m[3]}-{$m[2]}-{$m[1]}";
+        }
+
+        if ($isoDate === null) {
+            return null;
+        }
+
+        $isoTime = '00:00:00';
+        $displayTime = '';
+        if (preg_match('/^(\d{1,2}):(\d{2})(?::(\d{2}))?/', $timeStr, $tm)) {
+            $hh = str_pad($tm[1], 2, '0', STR_PAD_LEFT);
+            $mm = $tm[2];
+            $ss = $tm[3] ?? '00';
+            $isoTime = "{$hh}:{$mm}:{$ss}";
+            $displayTime = isset($tm[3]) ? "{$hh}:{$mm}:{$ss}" : "{$hh}:{$mm}";
+        }
+
+        return [
+            'sort_key' => "{$isoDate} {$isoTime}",
+            'display' => $displayTime !== '' ? "{$displayDate} {$displayTime}" : $displayDate,
+        ];
     }
 }

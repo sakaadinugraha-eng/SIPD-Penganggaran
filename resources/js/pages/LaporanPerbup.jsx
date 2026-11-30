@@ -28,6 +28,7 @@ import {
   Minimize2,
   Check,
   Calendar,
+  Clock,
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 
@@ -467,6 +468,7 @@ export default function LaporanPerbup({ tahunAnggaran = '2026' }) {
   const [sumberDanas, setSumberDanas] = useState([]);
   const [kodeRekenings, setKodeRekenings] = useState([]);
   const [syncHistory, setSyncHistory] = useState([]);
+  const [skpdLastUpdates, setSkpdLastUpdates] = useState([]);
 
   const [sourceA, setSourceA] = useState('live');
   const [sourceB, setSourceB] = useState('live');
@@ -508,6 +510,9 @@ export default function LaporanPerbup({ tahunAnggaran = '2026' }) {
   // Modals & Dropdowns
   const [detailModal, setDetailModal] = useState(null);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
+  const [skpdUpdateModalOpen, setSkpdUpdateModalOpen] = useState(false);
+  const [skpdUpdateSearch, setSkpdUpdateSearch] = useState('');
+  const [skpdUpdateSort, setSkpdUpdateSort] = useState('latest');
   const [anomalyModalOpen, setAnomalyModalOpen] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const exportMenuRef = useRef(null);
@@ -545,6 +550,7 @@ export default function LaporanPerbup({ tahunAnggaran = '2026' }) {
       setSumberDanas(json.data?.sumber_danas || []);
       setKodeRekenings(json.data?.kode_rekenings || []);
       setSyncHistory(json.data?.sync_history || []);
+      setSkpdLastUpdates(json.data?.skpd_last_updates || []);
 
       const postings = srcs.filter((s) => s.type === 'posting');
       if (postings.length > 0) {
@@ -1028,6 +1034,94 @@ export default function LaporanPerbup({ tahunAnggaran = '2026' }) {
     toast.success(`Export Excel berhasil (${rows.length} baris, s.d. ${activeLvlLabel})`);
   };
 
+  const filteredSkpdLastUpdates = useMemo(() => {
+    const q = skpdUpdateSearch.trim().toLowerCase();
+    const list = q
+      ? skpdLastUpdates.filter(
+          (item) =>
+            String(item.kode_skpd || '').toLowerCase().includes(q) ||
+            String(item.nama_skpd || '').toLowerCase().includes(q) ||
+            String(item.diubah_oleh || '').toLowerCase().includes(q)
+        )
+      : [...skpdLastUpdates];
+
+    if (skpdUpdateSort === 'kode') {
+      list.sort((a, b) => String(a.kode_skpd || '').localeCompare(String(b.kode_skpd || ''), undefined, { numeric: true }));
+    }
+    return list;
+  }, [skpdLastUpdates, skpdUpdateSearch, skpdUpdateSort]);
+
+  const handleExportSkpdLastUpdateExcel = () => {
+    if (filteredSkpdLastUpdates.length === 0) {
+      toast.error('Tidak ada data SKPD untuk diekspor.');
+      return;
+    }
+
+    const escapeHtml = (str) =>
+      String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+
+    const tableRows = filteredSkpdLastUpdates
+      .map(
+        (item, idx) => `<tr>
+          <td class="num-plain" style="text-align:center;">${idx + 1}</td>
+          <td class="txt">${escapeHtml(item.kode_skpd || '-')}</td>
+          <td class="txt">${escapeHtml(item.nama_skpd || '-')}</td>
+          <td class="txt" style="text-align:center;">${escapeHtml(item.diubah_pada || 'Belum ada data')}</td>
+          <td class="txt">${escapeHtml(item.diubah_oleh || '-')}</td>
+        </tr>`
+      )
+      .join('');
+
+    const html = `
+      <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+      <head>
+        <meta charset="utf-8" />
+        <style>
+          table { border-collapse: collapse; font-family: Calibri, Arial, sans-serif; font-size: 10pt; }
+          th, td { border: 1px solid #cbd5e1; padding: 5px 8px; vertical-align: middle; }
+          th { background: #312e81; color: #ffffff; font-weight: bold; text-align: center; }
+          .txt { text-align: left; mso-number-format:"\\@"; white-space: normal; }
+          .num-plain { mso-number-format:"0"; white-space: nowrap; }
+        </style>
+      </head>
+      <body>
+        <h3 style="font-family:Calibri,Arial,sans-serif;">Daftar SKPD Terakhir Diubah (SIPD) - TA ${escapeHtml(tahunAnggaran)}</h3>
+        <p style="font-family:Calibri,Arial,sans-serif;font-size:10pt;">Sumber: Data Aktif SIPD | Urutan: <b>${skpdUpdateSort === 'latest' ? 'Terbaru di Atas' : 'Kode SKPD'}</b> | Jumlah: <b>${filteredSkpdLastUpdates.length} SKPD</b></p>
+        <table>
+          <colgroup>
+            <col width="45" />
+            <col width="175" />
+            <col width="360" />
+            <col width="160" />
+            <col width="220" />
+          </colgroup>
+          <thead>
+            <tr>
+              <th>No</th>
+              <th>Kode SKPD</th>
+              <th>Nama SKPD</th>
+              <th>Diubah Pada (SIPD)</th>
+              <th>Diubah Oleh</th>
+            </tr>
+          </thead>
+          <tbody>${tableRows}</tbody>
+        </table>
+      </body>
+      </html>`;
+
+    const blob = new Blob(['\uFEFF' + html], { type: 'application/vnd.ms-excel;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `skpd-terakhir-diubah-SIPD-TA${tahunAnggaran}.xls`;
+    link.click();
+    URL.revokeObjectURL(url);
+    toast.success(`Export Excel SKPD berhasil (${filteredSkpdLastUpdates.length} SKPD)`);
+  };
+
   const handleExportCsv = () => {
     const rows = flattenForExport(displayedTree, activeDepth);
     if (rows.length === 0) {
@@ -1505,6 +1599,18 @@ export default function LaporanPerbup({ tahunAnggaran = '2026' }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setSkpdUpdateModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition cursor-pointer"
+          >
+            <Clock className="w-3.5 h-3.5 text-emerald-600" />
+            <span>SKPD Terakhir Diubah</span>
+            <span className="px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-bold">
+              {skpdLastUpdates.length}
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={() => setSyncModalOpen(true)}
@@ -2257,6 +2363,131 @@ export default function LaporanPerbup({ tahunAnggaran = '2026' }) {
                           </span>
                         </td>
                         <td className="py-2.5 px-3 text-slate-600">{item.hasil}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Daftar SKPD Terakhir Diubah */}
+      {skpdUpdateModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 print:hidden">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-4xl w-full shadow-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50">
+              <div className="flex items-center gap-2.5">
+                <Clock className="w-4 h-4 text-emerald-600 shrink-0" />
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Daftar SKPD Terakhir Diubah (SIPD)
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Waktu perubahan rincian paling baru per SKPD pada Data Aktif TA {tahunAnggaran}.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleExportSkpdLastUpdateExcel}
+                  disabled={filteredSkpdLastUpdates.length === 0}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-xs font-semibold text-white transition cursor-pointer disabled:opacity-50"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span>Export Excel</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSkpdUpdateModalOpen(false)}
+                  aria-label="Tutup"
+                  className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="px-5 py-3 border-b border-slate-200 bg-white flex flex-wrap items-center justify-between gap-2">
+              <div className="relative flex-1 min-w-[220px] max-w-sm">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={skpdUpdateSearch}
+                  onChange={(e) => setSkpdUpdateSearch(e.target.value)}
+                  placeholder="Cari kode, nama SKPD, atau user..."
+                  className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-slate-500">
+                  {filteredSkpdLastUpdates.length} dari {skpdLastUpdates.length} SKPD
+                </span>
+                <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setSkpdUpdateSort('latest')}
+                    className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
+                      skpdUpdateSort === 'latest'
+                        ? 'bg-white text-indigo-700 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Terbaru
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSkpdUpdateSort('kode')}
+                    className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
+                      skpdUpdateSort === 'kode'
+                        ? 'bg-white text-indigo-700 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Kode SKPD
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="max-h-[62vh] overflow-y-auto">
+              {filteredSkpdLastUpdates.length === 0 ? (
+                <div className="p-8 text-center text-xs text-slate-500">
+                  Tidak ada data SKPD yang sesuai untuk tahun anggaran {tahunAnggaran}.
+                </div>
+              ) : (
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead className="sticky top-0 z-10">
+                    <tr className="bg-slate-100 border-b border-slate-200 text-[11px] font-bold text-slate-600 uppercase">
+                      <th className="py-2.5 px-3 w-12 text-center">No</th>
+                      <th className="py-2.5 px-3 whitespace-nowrap">Kode SKPD</th>
+                      <th className="py-2.5 px-3">Nama SKPD</th>
+                      <th className="py-2.5 px-3 whitespace-nowrap">Diubah Pada (SIPD)</th>
+                      <th className="py-2.5 px-3">Diubah Oleh</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredSkpdLastUpdates.map((item, idx) => (
+                      <tr key={item.kode_skpd || idx} className="hover:bg-slate-50">
+                        <td className="py-2.5 px-3 text-center text-slate-500">{idx + 1}</td>
+                        <td className="py-2.5 px-3 font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                          {item.kode_skpd || '-'}
+                        </td>
+                        <td className="py-2.5 px-3 font-semibold text-slate-800">
+                          {item.nama_skpd || '-'}
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          {item.diubah_pada ? (
+                            <span className="font-semibold text-slate-900">{item.diubah_pada}</span>
+                          ) : (
+                            <span className="text-slate-400 italic">Belum ada data</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-700">
+                          {item.diubah_oleh || '-'}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
