@@ -148,6 +148,22 @@ export default function SubKegiatanDetailModal({ sub: propSub, subKegiatan, onCl
                               <div className="text-[10px] text-slate-500 mt-0.5">{item.spek_komponen}</div>
                             )}
                             <div className="text-[10px] text-slate-400 font-mono mt-0.5">{item.nama_akun}</div>
+                            {(item.createddate || item.updateddate || item.created_user || item.updated_user) && (
+                              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-slate-500">
+                                {(item.createddate || item.created_user) && (
+                                  <span>
+                                    Dibuat: <span className="font-medium text-slate-700">{[item.createddate, item.createdtime].filter(Boolean).join(' ') || '-'}</span>
+                                    {item.created_user ? ` (${item.created_user})` : ''}
+                                  </span>
+                                )}
+                                {(item.updateddate || item.updated_user) && (
+                                  <span>
+                                    Diubah: <span className="font-medium text-slate-700">{[item.updateddate, item.updatedtime].filter(Boolean).join(' ') || '-'}</span>
+                                    {item.updated_user ? ` (${item.updated_user})` : ''}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </td>
                           <td className="py-2.5 px-3 text-center text-slate-600">{item.koefisien || item.volume || 1}</td>
                           <td className="py-2.5 px-3 text-center text-slate-500">{item.satuan || '-'}</td>

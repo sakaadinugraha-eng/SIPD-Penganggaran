@@ -332,7 +332,7 @@ class LaporanController extends Controller
         $kodeAkun = trim((string) $request->query('kode_akun', 'all'));
 
         $ver = ($sourceA === 'live' || $sourceB === 'live') ? SystemLogService::getCacheVersion() : 'static';
-        $cacheKey = 'laporan_perbup_tree_v11:' . md5("{$ver}|{$tahun}|{$sourceA}|{$sourceB}|{$kodeSkpd}|{$namaSkpd}|{$sumberDana}|{$kodeAkun}");
+        $cacheKey = 'laporan_perbup_tree_v12:' . md5("{$ver}|{$tahun}|{$sourceA}|{$sourceB}|{$kodeSkpd}|{$namaSkpd}|{$sumberDana}|{$kodeAkun}");
         $ttl = ($ver === 'static') ? now()->addHours(12) : now()->addMinutes(30);
 
         try {
@@ -510,6 +510,23 @@ class LaporanController extends Controller
             }
         }
 
+        $rkaColumns = [
+            'id_rinci_sub_bl', 'id_unik', 'kode_sbl',
+            'kode_akun', 'nama_akun',
+            'kode_standar_harga', 'nama_standar_harga',
+            'nama_komponen', 'spek_komponen',
+            'koefisien', 'volume', 'satuan',
+            'harga_satuan', 'total_harga', 'rincian',
+            'id_dana', 'nama_dana',
+            'subs_bl_teks', 'ket_bl_teks',
+        ];
+        if (!$isPosting) {
+            $rkaColumns = array_merge($rkaColumns, [
+                'created_user', 'createddate', 'createdtime',
+                'updated_user', 'updateddate', 'updatedtime',
+            ]);
+        }
+
         $rkaRows = collect();
         if (!empty($sblList)) {
             foreach (array_chunk($sblList, 500) as $chunk) {
@@ -519,16 +536,7 @@ class LaporanController extends Controller
                     ->orderBy('koefisien')
                     ->orderBy('satuan')
                     ->orderBy('id')
-                    ->get([
-                        'id_rinci_sub_bl', 'id_unik', 'kode_sbl',
-                        'kode_akun', 'nama_akun',
-                        'kode_standar_harga', 'nama_standar_harga',
-                        'nama_komponen', 'spek_komponen',
-                        'koefisien', 'volume', 'satuan',
-                        'harga_satuan', 'total_harga', 'rincian',
-                        'id_dana', 'nama_dana',
-                        'subs_bl_teks', 'ket_bl_teks',
-                    ]);
+                    ->get($rkaColumns);
                 $rkaRows = $rkaRows->concat($chunkRows);
             }
         }
@@ -586,6 +594,12 @@ class LaporanController extends Controller
                 'harga_satuan' => (float) ($r->harga_satuan ?? 0),
                 'total_harga' => (float) ($r->total_harga ?? ($r->rincian ?? 0)),
                 'sumber_dana' => $dana,
+                'created_user' => trim((string) ($r->created_user ?? '')),
+                'createddate' => trim((string) ($r->createddate ?? '')),
+                'createdtime' => trim((string) ($r->createdtime ?? '')),
+                'updated_user' => trim((string) ($r->updated_user ?? '')),
+                'updateddate' => trim((string) ($r->updateddate ?? '')),
+                'updatedtime' => trim((string) ($r->updatedtime ?? '')),
             ];
         }
 
@@ -760,6 +774,12 @@ class LaporanController extends Controller
                         'harga_satuan_b' => 0.0,
                         'sumber_dana_a' => null,
                         'sumber_dana_b' => null,
+                        'created_user' => '',
+                        'createddate' => '',
+                        'createdtime' => '',
+                        'updated_user' => '',
+                        'updateddate' => '',
+                        'updatedtime' => '',
                         'total_a' => 0.0,
                         'total_b' => 0.0,
                     ];
@@ -770,6 +790,14 @@ class LaporanController extends Controller
                 $itemNode[$itemKey]["satuan_{$side}"] = $r['satuan'];
                 $itemNode[$itemKey]["harga_satuan_{$side}"] = $r['harga_satuan'];
                 $itemNode[$itemKey]["sumber_dana_{$side}"] = $r['sumber_dana'];
+                if ($side === 'b' || ($itemNode[$itemKey]['updateddate'] === '' && $itemNode[$itemKey]['createddate'] === '')) {
+                    if (!empty($r['created_user'])) $itemNode[$itemKey]['created_user'] = $r['created_user'];
+                    if (!empty($r['createddate'])) $itemNode[$itemKey]['createddate'] = $r['createddate'];
+                    if (!empty($r['createdtime'])) $itemNode[$itemKey]['createdtime'] = $r['createdtime'];
+                    if (!empty($r['updated_user'])) $itemNode[$itemKey]['updated_user'] = $r['updated_user'];
+                    if (!empty($r['updateddate'])) $itemNode[$itemKey]['updateddate'] = $r['updateddate'];
+                    if (!empty($r['updatedtime'])) $itemNode[$itemKey]['updatedtime'] = $r['updatedtime'];
+                }
             }
         };
 

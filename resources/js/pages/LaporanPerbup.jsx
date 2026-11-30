@@ -27,6 +27,7 @@ import {
   Maximize2,
   Minimize2,
   Check,
+  Calendar,
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 
@@ -151,7 +152,29 @@ function nodeMatchesSearch(node, query) {
   return haystacks.some((val) => val && String(val).toLowerCase().includes(q));
 }
 
-function filterTreeNodes(nodes, statusFilter, searchQuery, hideZeroRows = true) {
+function normalizeSipdDateToIso(dateStr) {
+  const raw = String(dateStr || '').trim();
+  if (!raw) return null;
+  const dmy = raw.match(/^(\d{2})-(\d{2})-(\d{4})$/);
+  if (dmy) return `${dmy[3]}-${dmy[2]}-${dmy[1]}`;
+  const ymd = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (ymd) return `${ymd[1]}-${ymd[2]}-${ymd[3]}`;
+  return null;
+}
+
+function evaluateSuratAudit(node, tanggalSurat) {
+  if (!tanggalSurat || node?.level !== 'keterangan') return null;
+  const sipdIso = normalizeSipdDateToIso(node.updateddate || node.createddate);
+  if (!sipdIso) {
+    return { code: 'empty', label: 'Tanggal Kosong', cls: 'bg-slate-100 text-slate-600 border-slate-200' };
+  }
+  if (sipdIso < tanggalSurat) {
+    return { code: 'before', label: 'Mendahului Surat', cls: 'bg-rose-100 text-rose-800 border-rose-200' };
+  }
+  return { code: 'ok', label: 'Sesuai', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
+}
+
+function filterTreeNodes(nodes, statusFilter, searchQuery, hideZeroRows = true, tanggalSurat = '', onlyBeforeSurat = false) {
   if (!Array.isArray(nodes)) return [];
   const res = [];
   for (const node of nodes) {
@@ -165,20 +188,22 @@ function filterTreeNodes(nodes, statusFilter, searchQuery, hideZeroRows = true) 
 
     const hasChildren = Array.isArray(node.children) && node.children.length > 0;
     const filteredChildren = hasChildren
-      ? filterTreeNodes(node.children, statusFilter, searchQuery, hideZeroRows)
+      ? filterTreeNodes(node.children, statusFilter, searchQuery, hideZeroRows, tanggalSurat, onlyBeforeSurat)
       : [];
 
     const selfMatchesStatus = matchesStatusFilter(node, statusFilter);
     const selfMatchesSearch = nodeMatchesSearch(node, searchQuery);
+    const selfMatchesSuratAudit = !(tanggalSurat && onlyBeforeSurat)
+      || (node.level === 'keterangan' && evaluateSuratAudit(node, tanggalSurat)?.code === 'before');
 
     if (hasChildren) {
-      if (filteredChildren.length > 0 || (selfMatchesStatus && selfMatchesSearch && !searchQuery)) {
+      if (filteredChildren.length > 0 || (selfMatchesStatus && selfMatchesSearch && !searchQuery && !(tanggalSurat && onlyBeforeSurat))) {
         res.push({
           ...node,
           children: filteredChildren,
         });
       }
-    } else if (selfMatchesStatus && selfMatchesSearch) {
+    } else if (selfMatchesStatus && selfMatchesSearch && selfMatchesSuratAudit) {
       res.push(node);
     }
   }
@@ -449,6 +474,8 @@ export default function LaporanPerbup({ tahunAnggaran = '2026' }) {
   const [selectedDana, setSelectedDana] = useState('all');
   const [selectedRekening, setSelectedRekening] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [tanggalSurat, setTanggalSurat] = useState('');
+  const [onlyBeforeSurat, setOnlyBeforeSurat] = useState(false);
   const [hideZeroRows, setHideZeroRows] = useState(true);
   const [searchInput, setSearchInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -809,8 +836,8 @@ export default function LaporanPerbup({ tahunAnggaran = '2026' }) {
   }, [selectedSkpd, fullTree, skpdSummaryList, skpdTreesCache]);
 
   const displayedTree = useMemo(() => {
-    return filterTreeNodes(mergedAllSkpdTree, statusFilter, searchQuery, hideZeroRows);
-  }, [mergedAllSkpdTree, statusFilter, searchQuery, hideZeroRows]);
+    return filterTreeNodes(mergedAllSkpdTree, statusFilter, searchQuery, hideZeroRows, tanggalSurat, onlyBeforeSurat);
+  }, [mergedAllSkpdTree, statusFilter, searchQuery, hideZeroRows, tanggalSurat, onlyBeforeSurat]);
 
   const visibleRowCount = useMemo(() => {
     return countVisibleRows(displayedTree, expandedPaths);
@@ -849,6 +876,16 @@ export default function LaporanPerbup({ tahunAnggaran = '2026' }) {
         clear: () => setStatusFilter('all'),
       });
     }
+    if (tanggalSurat) {
+      chips.push({
+        key: 'tanggal_surat',
+        label: `Tgl Surat: ${tanggalSurat}${onlyBeforeSurat ? ' (Mendahului)' : ''}`,
+        clear: () => {
+          setTanggalSurat('');
+          setOnlyBeforeSurat(false);
+        },
+      });
+    }
     if (searchQuery.trim() !== '') {
       chips.push({
         key: 'search',
@@ -860,13 +897,15 @@ export default function LaporanPerbup({ tahunAnggaran = '2026' }) {
       });
     }
     return chips;
-  }, [selectedSkpd, selectedDana, selectedRekening, statusFilter, searchQuery, skpds, kodeRekenings]);
+  }, [selectedSkpd, selectedDana, selectedRekening, statusFilter, tanggalSurat, onlyBeforeSurat, searchQuery, skpds, kodeRekenings]);
 
   const handleResetFilters = () => {
     setSelectedSkpd('all');
     setSelectedDana('all');
     setSelectedRekening('all');
     setStatusFilter('all');
+    setTanggalSurat('');
+    setOnlyBeforeSurat(false);
     setSearchInput('');
     setSearchQuery('');
     setDisplayLimit(300);
@@ -1276,6 +1315,11 @@ export default function LaporanPerbup({ tahunAnggaran = '2026' }) {
             ? `${node.sumber_dana_a} → ${node.sumber_dana_b}`
             : (node.sumber_dana_b || node.sumber_dana_a || '-'))
         : '';
+      const suratAudit = isLeaf ? evaluateSuratAudit(node, tanggalSurat) : null;
+      const sipdModifiedText = isLeaf
+        ? [node.updateddate || node.createddate, node.updatedtime || node.createdtime].filter(Boolean).join(' ')
+        : '';
+      const sipdModifiedUser = isLeaf ? (node.updated_user || node.created_user || '') : '';
 
       rows.push(
         <tr
@@ -1347,6 +1391,22 @@ export default function LaporanPerbup({ tahunAnggaran = '2026' }) {
                 <div className="text-[11px] text-slate-600 pl-3 mt-0.5 border-l-2 border-slate-200">
                   Spesifikasi : {node.spesifikasi || '-'}
                 </div>
+                {(sipdModifiedText || sipdModifiedUser || suratAudit) && (
+                  <div className="pl-3 mt-1 border-l-2 border-slate-200 flex flex-wrap items-center gap-1.5 text-[10.5px] text-slate-500">
+                    <span>
+                      Diubah SIPD:{' '}
+                      <strong className="font-semibold text-slate-700">
+                        {sipdModifiedText || 'Tanggal kosong'}
+                      </strong>
+                      {sipdModifiedUser ? ` · ${sipdModifiedUser}` : ''}
+                    </span>
+                    {suratAudit && (
+                      <span className={`inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-semibold border ${suratAudit.cls}`}>
+                        {suratAudit.label}
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
             ) : (
               <div className="break-words">{cleanNama}</div>
@@ -1589,8 +1649,8 @@ export default function LaporanPerbup({ tahunAnggaran = '2026' }) {
           </div>
         </div>
 
-        {/* Baris 2: Filter SKPD, Sumber Dana, Kode Rekening, Status, Pencarian */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3 pt-2 border-t border-slate-100">
+        {/* Baris 2: Filter SKPD, Sumber Dana, Kode Rekening, Status, Tanggal Surat, Pencarian */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 pt-2 border-t border-slate-100">
           <div>
             <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 mb-1">
               <Building2 className="w-3.5 h-3.5" />
@@ -1663,6 +1723,23 @@ export default function LaporanPerbup({ tahunAnggaran = '2026' }) {
 
           <div>
             <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 mb-1">
+              <Calendar className="w-3.5 h-3.5" />
+              <span>Tanggal Surat Perubahan</span>
+            </label>
+            <input
+              type="date"
+              value={tanggalSurat}
+              onChange={(e) => {
+                const val = e.target.value;
+                setTanggalSurat(val);
+                if (!val) setOnlyBeforeSurat(false);
+              }}
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+          </div>
+
+          <div>
+            <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 mb-1">
               <Search className="w-3.5 h-3.5" />
               <span>Cari Kode / Uraian / Spesifikasi</span>
             </label>
@@ -1704,7 +1781,18 @@ export default function LaporanPerbup({ tahunAnggaran = '2026' }) {
             )}
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            {tanggalSurat && (
+              <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-rose-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={onlyBeforeSurat}
+                  onChange={(e) => setOnlyBeforeSurat(e.target.checked)}
+                  className="rounded border-rose-300 text-rose-600 focus:ring-rose-500 cursor-pointer"
+                />
+                <span>Hanya yang Mendahului Surat</span>
+              </label>
+            )}
             <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer select-none">
               <input
                 type="checkbox"
@@ -2079,6 +2167,31 @@ export default function LaporanPerbup({ tahunAnggaran = '2026' }) {
                         {detailModal.node.sumber_dana_a || '-'} &rarr; {detailModal.node.sumber_dana_b || '-'}
                       </span>
                     </div>
+                    <div className="px-3 py-2 flex justify-between gap-4">
+                      <span className="text-slate-500 font-medium">Dibuat (SIPD)</span>
+                      <span className="text-slate-900 text-right">
+                        {[detailModal.node.createddate, detailModal.node.createdtime].filter(Boolean).join(' ') || '-'}
+                        {detailModal.node.created_user ? ` · ${detailModal.node.created_user}` : ''}
+                      </span>
+                    </div>
+                    <div className="px-3 py-2 flex justify-between gap-4">
+                      <span className="text-slate-500 font-medium">Terakhir Diubah (SIPD)</span>
+                      <span className="text-slate-900 text-right font-medium">
+                        {[detailModal.node.updateddate, detailModal.node.updatedtime].filter(Boolean).join(' ') || '-'}
+                        {detailModal.node.updated_user ? ` · ${detailModal.node.updated_user}` : ''}
+                      </span>
+                    </div>
+                    {tanggalSurat && (() => {
+                      const audit = evaluateSuratAudit(detailModal.node, tanggalSurat);
+                      return audit ? (
+                        <div className="px-3 py-2 flex justify-between items-center gap-4">
+                          <span className="text-slate-500 font-medium">Audit vs Tgl Surat ({tanggalSurat})</span>
+                          <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold border ${audit.cls}`}>
+                            {audit.label}
+                          </span>
+                        </div>
+                      ) : null;
+                    })()}
                   </>
                 )}
                 {detailModal.node.sumber_dana && (
