@@ -146,10 +146,32 @@ class SqlImportService
 
         $startTime = microtime(true);
 
-        // Cache kolom aktual tiap tabel di database lokal
+        // Cache kolom aktual & tipe data tiap tabel di database lokal
         $tableColumns = [];
+        $tableSchemas = [];
         foreach (self::ALLOWED_TABLES as $table) {
             $tableColumns[$table] = array_flip(Schema::getColumnListing($table));
+            $colsMeta = [];
+            foreach (DB::select("SHOW COLUMNS FROM `{$table}`") as $col) {
+                $type = strtolower((string) $col->Type);
+                $kind = 'other';
+                $maxLength = null;
+                if (preg_match('/^(?:tinyint|smallint|mediumint|int|bigint)\b/', $type)) {
+                    $kind = 'int';
+                } elseif (preg_match('/^(?:decimal|numeric|float|double|real)\b/', $type)) {
+                    $kind = 'float';
+                } elseif (preg_match('/^(?:var)?char\((\d+)\)/', $type, $lenMatch)) {
+                    $maxLength = (int) $lenMatch[1];
+                }
+                $colsMeta[$col->Field] = [
+                    'kind' => $kind,
+                    'nullable' => ($col->Null === 'YES'),
+                    'unsigned' => str_contains($type, 'unsigned'),
+                    'max_length' => $maxLength,
+                    'default' => $col->Default,
+                ];
+            }
+            $tableSchemas[$table] = $colsMeta;
         }
 
         $counts = array_fill_keys(self::ALLOWED_TABLES, 0);
@@ -214,6 +236,7 @@ class SqlImportService
                     $inserted = $this->processInsertStatement(
                         $statementBuffer,
                         $tableColumns,
+                        $tableSchemas,
                         $now,
                         $tahunAnggaran
                     );
@@ -237,6 +260,7 @@ class SqlImportService
                 $inserted = $this->processInsertStatement(
                     $statementBuffer,
                     $tableColumns,
+                    $tableSchemas,
                     $now,
                     $tahunAnggaran
                 );
@@ -302,7 +326,7 @@ class SqlImportService
      * @param array<string, array<string, int>> $tableColumns
      * @return array<string, int>
      */
-    private function processInsertStatement(string $sql, array $tableColumns, string $now, int $tahunAnggaran): array
+    private function processInsertStatement(string $sql, array $tableColumns, array $tableSchemas, string $now, int $tahunAnggaran): array
     {
         // Cocokkan header INSERT ... VALUES saja agar tidak terkena batas pcre.backtrack_limit pada payload besar
         if (!preg_match(
@@ -341,6 +365,7 @@ class SqlImportService
         }
 
         $localCols = $tableColumns[$table];
+        $colSchemas = $tableSchemas[$table] ?? [];
         $aliases = self::COLUMN_ALIASES[$table] ?? [];
         $defaults = self::NON_NULL_DEFAULTS[$table] ?? [];
         $varcharLimits = self::VARCHAR_LIMITS[$table] ?? [];
@@ -372,6 +397,23 @@ class SqlImportService
                     $val = $defaults[$localCol];
                 }
 
+                if ($val === null && isset($colSchemas[$localCol]) && empty($colSchemas[$localCol]['nullable'])) {
+                    $meta = $colSchemas[$localCol];
+                    if ($meta['default'] !== null) {
+                        $val = $meta['default'];
+                    } elseif ($meta['kind'] === 'int') {
+                        $val = 0;
+                    } elseif ($meta['kind'] === 'float') {
+                        $val = 0.0;
+                    } else {
+                        $val = '';
+                    }
+                }
+
+                if ($val !== null && isset($colSchemas[$localCol])) {
+                    $val = $this->coerceColumnValue($val, $colSchemas[$localCol]);
+                }
+
                 if (is_string($val) && isset($varcharLimits[$localCol])) {
                     $limit = $varcharLimits[$localCol];
                     if (mb_strlen($val, 'UTF-8') > $limit) {
@@ -386,6 +428,22 @@ class SqlImportService
             foreach ($defaults as $defCol => $defVal) {
                 if (!array_key_exists($defCol, $record) || $record[$defCol] === null) {
                     $record[$defCol] = $defVal;
+                }
+            }
+            foreach ($colSchemas as $colName => $meta) {
+                if ($colName === 'id' || !empty($meta['nullable'])) {
+                    continue;
+                }
+                if (!array_key_exists($colName, $record) || $record[$colName] === null) {
+                    if ($meta['default'] !== null) {
+                        $record[$colName] = $this->coerceColumnValue($meta['default'], $meta);
+                    } elseif ($meta['kind'] === 'int') {
+                        $record[$colName] = 0;
+                    } elseif ($meta['kind'] === 'float') {
+                        $record[$colName] = 0.0;
+                    } else {
+                        $record[$colName] = '';
+                    }
                 }
             }
 
@@ -415,6 +473,55 @@ class SqlImportService
         }
 
         return [$table => $totalInserted];
+    }
+
+    private function coerceColumnValue(mixed $val, array $colMeta): mixed
+    {
+        $kind = $colMeta['kind'] ?? 'other';
+        if ($kind === 'int') {
+            if (is_int($val)) {
+                return (!empty($colMeta['unsigned']) && $val < 0) ? 0 : $val;
+            }
+            if (is_float($val)) {
+                $intVal = (int) round($val);
+                return (!empty($colMeta['unsigned']) && $intVal < 0) ? 0 : $intVal;
+            }
+            if (is_string($val)) {
+                $lower = strtolower(trim($val));
+                if (in_array($lower, ['ya', 'yes', 'true', 'y'], true)) {
+                    return 1;
+                }
+                if (in_array($lower, ['tidak', 'no', 'false', 'n', '', '-', '?'], true)) {
+                    return !empty($colMeta['nullable']) ? null : 0;
+                }
+                if (is_numeric($lower)) {
+                    $intVal = (int) $lower;
+                    return (!empty($colMeta['unsigned']) && $intVal < 0) ? 0 : $intVal;
+                }
+                return !empty($colMeta['nullable']) ? null : 0;
+            }
+            return $val;
+        }
+
+        if ($kind === 'float' && is_string($val)) {
+            $trimmed = trim($val);
+            if ($trimmed === '' || $trimmed === '-' || $trimmed === '?') {
+                return !empty($colMeta['nullable']) ? null : 0.0;
+            }
+            if (is_numeric($trimmed)) {
+                return (float) $trimmed;
+            }
+            return !empty($colMeta['nullable']) ? null : 0.0;
+        }
+
+        if (is_string($val) && !empty($colMeta['max_length'])) {
+            $limit = (int) $colMeta['max_length'];
+            if (mb_strlen($val, 'UTF-8') > $limit) {
+                return mb_substr($val, 0, $limit, 'UTF-8');
+            }
+        }
+
+        return $val;
     }
 
     /**

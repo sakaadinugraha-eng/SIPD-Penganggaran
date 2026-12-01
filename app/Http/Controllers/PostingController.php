@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 use App\Models\PostingSession;
 use App\Models\PostingTahapan;
@@ -274,6 +275,8 @@ class PostingController extends Controller
                 WHERE tahun_anggaran = ?
             ", [$postingId, $tahun, $tahun]);
 
+            $this->copyMasterTablesToPosting($postingId, $tahun);
+
             DB::commit();
 
             SystemLogService::logActivity([
@@ -332,6 +335,15 @@ class PostingController extends Controller
             DB::table('posting_indikator')->where('posting_id', $id)->delete();
             DB::table('posting_pendapatan')->where('posting_id', $id)->delete();
             DB::table('posting_pembiayaan')->where('posting_id', $id)->delete();
+            if (Schema::hasTable('posting_unit')) {
+                DB::table('posting_unit')->where('posting_id', $id)->delete();
+            }
+            if (Schema::hasTable('posting_akun')) {
+                DB::table('posting_akun')->where('posting_id', $id)->delete();
+            }
+            if (Schema::hasTable('posting_sumber_dana')) {
+                DB::table('posting_sumber_dana')->where('posting_id', $id)->delete();
+            }
 
             // Salin data aktif terbaru ke tabel posting
             DB::insert("
@@ -431,6 +443,8 @@ class PostingController extends Controller
                 FROM data_pembiayaan 
                 WHERE tahun_anggaran = ?
             ", [$id, $tahun, $tahun]);
+
+            $this->copyMasterTablesToPosting($id, $tahun);
 
             // Update metadata sesi posting
             $session->update([
@@ -1085,11 +1099,13 @@ class PostingController extends Controller
         $subObj['indikator_keluaran'] = $indikator;
         $subObj['capaian'] = $capaian;
 
-        $kepalaSkpd = DataUnit::findKepalaSkpd(
-            isset($sub->id_skpd) && $sub->id_skpd ? (int) $sub->id_skpd : null,
-            $sub->kode_skpd ?? null,
-            $session->tahun_anggaran ? (int) $session->tahun_anggaran : null
-        );
+        $idSkpdInt = isset($sub->id_skpd) && $sub->id_skpd ? (int) $sub->id_skpd : null;
+        $kepalaSkpd = $this->findPostingKepalaSkpd($postingId, $idSkpdInt, $sub->kode_skpd ?? null)
+            ?? DataUnit::findKepalaSkpd(
+                $idSkpdInt,
+                $sub->kode_skpd ?? null,
+                $session->tahun_anggaran ? (int) $session->tahun_anggaran : null
+            );
 
         return response()->json([
             'status' => 'success',
@@ -1215,5 +1231,96 @@ class PostingController extends Controller
             'status' => 'success',
             'message' => 'Urutan posting berhasil disimpan.',
         ]);
+    }
+
+    /**
+     * Salin data master (SKPD/Unit, Akun, Sumber Dana) ke tabel snapshot posting.
+     */
+    protected function copyMasterTablesToPosting(int $postingId, int $tahun): void
+    {
+        if (Schema::hasTable('posting_unit') && Schema::hasTable('data_unit')) {
+            DB::insert("
+                INSERT INTO posting_unit (
+                    posting_id, id_skpd, id_unit, kode_skpd, nama_skpd,
+                    nama_kepala, nip_kepala, pangkat_kepala, status_kepala,
+                    is_skpd, is_pendapatan, is_pembiayaan, id_kecamatan, nama_kecamatan,
+                    nama_induk, kepala_saja, tahun_anggaran, active, created_at, updated_at
+                )
+                SELECT
+                    ?, id_skpd, id_unit, kode_skpd, nama_skpd,
+                    nama_kepala, nip_kepala, pangkat_kepala, status_kepala,
+                    is_skpd, is_pendapatan, is_pembiayaan, id_kecamatan, nama_kecamatan,
+                    nama_induk, kepala_saja, ?, active, NOW(), NOW()
+                FROM data_unit
+                WHERE tahun_anggaran = ?
+            ", [$postingId, $tahun, $tahun]);
+        }
+
+        if (Schema::hasTable('posting_akun') && Schema::hasTable('data_akun')) {
+            DB::insert("
+                INSERT INTO posting_akun (
+                    posting_id, id_akun, kode_akun, nama_akun, ket_akun, level,
+                    belanja, pendapatan, pembiayaan, is_bl, is_pendapatan, is_pembiayaan,
+                    is_barjas, is_bagi_hasil, is_bankeu_khusus, is_bankeu_umum, is_bos,
+                    is_btt, is_bunga, is_gaji_asn, is_hibah_brg, is_hibah_uang, is_locked,
+                    is_modal_tanah, is_sosial_brg, is_sosial_uang, is_subsidi,
+                    kode_akun_lama, kode_akun_revisi, kunci_tahun, mulai_tahun,
+                    set_input, set_kab_kota, set_lokus, set_prov, status,
+                    tahun_anggaran, active, created_at, updated_at
+                )
+                SELECT
+                    ?, id_akun, kode_akun, nama_akun, ket_akun, level,
+                    belanja, pendapatan, pembiayaan, is_bl, is_pendapatan, is_pembiayaan,
+                    is_barjas, is_bagi_hasil, is_bankeu_khusus, is_bankeu_umum, is_bos,
+                    is_btt, is_bunga, is_gaji_asn, is_hibah_brg, is_hibah_uang, is_locked,
+                    is_modal_tanah, is_sosial_brg, is_sosial_uang, is_subsidi,
+                    kode_akun_lama, kode_akun_revisi, kunci_tahun, mulai_tahun,
+                    set_input, set_kab_kota, set_lokus, set_prov, status,
+                    ?, active, NOW(), NOW()
+                FROM data_akun
+                WHERE tahun_anggaran = ?
+            ", [$postingId, $tahun, $tahun]);
+        }
+
+        if (Schema::hasTable('posting_sumber_dana') && Schema::hasTable('data_sumber_dana')) {
+            DB::insert("
+                INSERT INTO posting_sumber_dana (
+                    posting_id, id_dana, id_unik, id_daerah, kode_dana, nama_dana,
+                    sumber_dana, is_locked, set_input, tahun_anggaran, active, created_at, updated_at
+                )
+                SELECT
+                    ?, id_dana, id_unik, id_daerah, kode_dana, nama_dana,
+                    sumber_dana, is_locked, set_input, ?, active, NOW(), NOW()
+                FROM data_sumber_dana
+                WHERE tahun_anggaran = ?
+            ", [$postingId, $tahun, $tahun]);
+        }
+    }
+
+    /**
+     * Ambil data Kepala SKPD dari snapshot posting_unit terlebih dahulu sebelum fallback ke data_unit aktif.
+     */
+    protected function findPostingKepalaSkpd(int $postingId, ?int $idSkpd, ?string $kodeSkpd): ?object
+    {
+        if (!Schema::hasTable('posting_unit') || (!$idSkpd && !$kodeSkpd)) {
+            return null;
+        }
+
+        $base = DB::table('posting_unit')
+            ->where('posting_id', $postingId)
+            ->where('active', 1);
+
+        if ($idSkpd) {
+            $found = (clone $base)->where('id_skpd', $idSkpd)->first();
+            if ($found) {
+                return $found;
+            }
+        }
+
+        if ($kodeSkpd) {
+            return (clone $base)->where('kode_skpd', $kodeSkpd)->first();
+        }
+
+        return null;
     }
 }
