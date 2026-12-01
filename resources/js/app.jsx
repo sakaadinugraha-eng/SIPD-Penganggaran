@@ -48,6 +48,7 @@ import Pendapatan from './pages/Pendapatan';
 import Pembiayaan from './pages/Pembiayaan';
 import PostingData from './pages/PostingData';
 import LaporanPerbup from './pages/LaporanPerbup';
+import KomparasiStruktur from './pages/KomparasiStruktur';
 import ImportDatabase from './pages/ImportDatabase';
 import { Toaster, toast } from 'react-hot-toast';
 
@@ -59,6 +60,7 @@ const VALID_TABS = new Set([
   'pembiayaan',
   'posting',
   'laporan-perbup',
+  'komparasi-struktur',
   'master-skpd',
   'master-akun',
   'sumber-dana',
@@ -435,6 +437,10 @@ function App() {
 
               {activeTab === 'laporan-perbup' && (
                 <LaporanPerbup tahunAnggaran={tahunAnggaran} />
+              )}
+
+              {activeTab === 'komparasi-struktur' && (
+                <KomparasiStruktur tahunAnggaran={tahunAnggaran} />
               )}
 
               {activeTab === 'master-skpd' && (

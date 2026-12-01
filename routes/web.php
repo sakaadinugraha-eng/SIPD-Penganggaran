@@ -65,6 +65,7 @@ Route::prefix('api')->group(function () {
     Route::get('/laporan/perbup/options', [LaporanController::class, 'getPerbupOptions']);
     Route::get('/laporan/perbup/summary', [LaporanController::class, 'getPerbupSummary']);
     Route::get('/laporan/perbup/tree', [LaporanController::class, 'getPerbupTree']);
+    Route::get('/laporan/komparasi-struktur', [LaporanController::class, 'getKomparasiStruktur']);
 
     // User Management API
     Route::get('/users', [UserController::class, 'index']);

@@ -42,6 +42,7 @@ export default function Navbar({
     pembiayaan: 'Pembiayaan Daerah (Penerimaan & Pengeluaran)',
     posting: 'Penganggaran: Posting & Unposting Data Anggaran',
     'laporan-perbup': 'Laporan: Kelengkapan Perubahan Perbup',
+    'komparasi-struktur': 'Olah Data: Komparasi Struktur',
     'master-skpd': 'Pengaturan: Master SKPD & Kepala Unit',
     'master-akun': 'Pengaturan: Master Akun / Rekening Belanja & Pendapatan',
     'sumber-dana': 'Pengaturan: Master Sumber Pendanaan APBD',

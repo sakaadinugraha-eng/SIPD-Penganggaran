@@ -1214,4 +1214,242 @@ class LaporanController extends Controller
             'display' => $displayTime !== '' ? "{$displayDate} {$displayTime}" : $displayDate,
         ];
     }
+
+    /**
+     * Komparasi Struktur: hitung jumlah & pagu Program, Kegiatan, dan Sub Kegiatan
+     * berbasis nama unik antar tahapan anggaran (1 Acuan vs 1..4 Pembanding) + detail bertambah/berkurang.
+     */
+    public function getKomparasiStruktur(Request $request)
+    {
+        $tahun = (int) $request->query('tahun_anggaran', date('Y'));
+        $acuan = trim((string) $request->query('acuan', ''));
+        $kodeSkpd = trim((string) $request->query('kode_skpd', 'all'));
+
+        $rawPembanding = $request->query('pembanding', []);
+        if (is_string($rawPembanding)) {
+            $rawPembanding = array_filter(array_map('trim', explode(',', $rawPembanding)));
+        }
+        $pembandings = [];
+        if (is_array($rawPembanding)) {
+            foreach ($rawPembanding as $p) {
+                $p = trim((string) $p);
+                if ($p !== '' && !in_array($p, $pembandings, true)) {
+                    $pembandings[] = $p;
+                }
+            }
+        }
+        $pembandings = array_slice($pembandings, 0, 4);
+
+        if ($acuan === '' || empty($pembandings)) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Pilih minimal 1 Tahapan Acuan dan 1 Tahapan Pembanding.',
+            ], 422);
+        }
+
+        $allIds = array_values(array_unique(array_merge([$acuan], $pembandings)));
+        $hasLive = in_array('live', $allIds, true);
+        $ver = $hasLive ? SystemLogService::getCacheVersion() : 'static';
+        $cacheKey = 'laporan_komparasi_struktur_v1:' . md5("{$ver}|{$tahun}|{$acuan}|" . implode(',', $pembandings) . "|{$kodeSkpd}");
+        $ttl = ($ver === 'static') ? now()->addHours(12) : now()->addMinutes(30);
+
+        $payload = $this->rememberReportCache($cacheKey, $ttl, function () use ($tahun, $acuan, $pembandings, $kodeSkpd) {
+            $labelMap = $this->resolveSourceLabels($tahun);
+            $acuanData = $this->extractStructureForSource($acuan, $tahun, $kodeSkpd);
+
+            $stages = [[
+                'id' => $acuan,
+                'label' => $labelMap[$acuan] ?? $acuan,
+                'is_acuan' => true,
+                'program_count' => count($acuanData['program']),
+                'program_pagu' => $acuanData['total_pagu'],
+                'kegiatan_count' => count($acuanData['kegiatan']),
+                'kegiatan_pagu' => $acuanData['total_pagu'],
+                'sub_kegiatan_count' => count($acuanData['sub_kegiatan']),
+                'sub_kegiatan_pagu' => $acuanData['total_pagu'],
+            ]];
+
+            $comparisons = [];
+            foreach ($pembandings as $pId) {
+                $pData = $this->extractStructureForSource($pId, $tahun, $kodeSkpd);
+                $pLabel = $labelMap[$pId] ?? $pId;
+
+                $stages[] = [
+                    'id' => $pId,
+                    'label' => $pLabel,
+                    'is_acuan' => false,
+                    'program_count' => count($pData['program']),
+                    'program_pagu' => $pData['total_pagu'],
+                    'kegiatan_count' => count($pData['kegiatan']),
+                    'kegiatan_pagu' => $pData['total_pagu'],
+                    'sub_kegiatan_count' => count($pData['sub_kegiatan']),
+                    'sub_kegiatan_pagu' => $pData['total_pagu'],
+                ];
+
+                $comparisons[] = [
+                    'pembanding_id' => $pId,
+                    'pembanding_label' => $pLabel,
+                    'program' => $this->diffStructureLevel($acuanData['program'], $pData['program']),
+                    'kegiatan' => $this->diffStructureLevel($acuanData['kegiatan'], $pData['kegiatan']),
+                    'sub_kegiatan' => $this->diffStructureLevel($acuanData['sub_kegiatan'], $pData['sub_kegiatan']),
+                ];
+            }
+
+            return [
+                'stages' => $stages,
+                'comparisons' => $comparisons,
+            ];
+        });
+
+        return response()->json([
+            'status' => 'success',
+            'data' => $payload,
+        ], 200, [], JSON_INVALID_UTF8_SUBSTITUTE);
+    }
+
+    protected function resolveSourceLabels(int $tahun): array
+    {
+        $labels = ['live' => 'Data Aktif Saat Ini (Live)'];
+        $sessions = PostingSession::where('tahun_anggaran', $tahun)->get(['id', 'nama_posting', 'tahap']);
+        foreach ($sessions as $s) {
+            $labels['posting:' . $s->id] = "{$s->nama_posting} ({$s->tahap})";
+        }
+        return $labels;
+    }
+
+    protected function extractStructureForSource(string $source, int $tahun, string $kodeSkpd): array
+    {
+        $isPosting = str_starts_with($source, 'posting:');
+        $postingId = $isPosting ? (int) substr($source, 8) : 0;
+
+        if ($isPosting && $postingId > 0) {
+            $subs = DB::table('posting_sub_keg_bl')
+                ->where('posting_id', $postingId)
+                ->get(['kode_sbl', 'kode_skpd', 'nama_skpd', 'kode_sub_skpd', 'nama_sub_skpd', 'kode_program', 'nama_program', 'kode_giat', 'nama_giat', 'kode_sub_giat', 'nama_sub_giat', 'pagu']);
+
+            $rkaSums = DB::table('posting_rka')
+                ->where('posting_id', $postingId)
+                ->selectRaw('kode_sbl, COALESCE(SUM(total_harga), 0) as total_rka')
+                ->groupBy('kode_sbl')
+                ->pluck('total_rka', 'kode_sbl');
+        } else {
+            $subs = DB::table('data_sub_keg_bl')
+                ->where('tahun_anggaran', $tahun)
+                ->where('active', 1)
+                ->get(['kode_sbl', 'kode_skpd', 'nama_skpd', 'kode_sub_skpd', 'nama_sub_skpd', 'kode_program', 'nama_program', 'kode_giat', 'nama_giat', 'kode_sub_giat', 'nama_sub_giat', 'pagu']);
+
+            $rkaSums = DB::table('data_rka')
+                ->where('tahun_anggaran', $tahun)
+                ->where('active', 1)
+                ->selectRaw('kode_sbl, COALESCE(SUM(total_harga), 0) as total_rka')
+                ->groupBy('kode_sbl')
+                ->pluck('total_rka', 'kode_sbl');
+        }
+
+        $programs = [];
+        $kegiatans = [];
+        $subKegiatans = [];
+        $totalPagu = 0.0;
+
+        foreach ($subs as $sub) {
+            $unit = $this->resolveReportUnit($sub);
+            if ($unit === null) {
+                continue;
+            }
+            if ($kodeSkpd !== '' && $kodeSkpd !== 'all' && strcasecmp($unit['kode'], $kodeSkpd) !== 0) {
+                continue;
+            }
+
+            $pagu = isset($rkaSums[$sub->kode_sbl]) ? (float) $rkaSums[$sub->kode_sbl] : (float) ($sub->pagu ?? 0);
+            $totalPagu += $pagu;
+
+            $this->accumulateStructureEntry($programs, (string) ($sub->kode_program ?? ''), (string) ($sub->nama_program ?? ''), $pagu, $unit);
+            $this->accumulateStructureEntry($kegiatans, (string) ($sub->kode_giat ?? ''), (string) ($sub->nama_giat ?? ''), $pagu, $unit);
+            $this->accumulateStructureEntry($subKegiatans, (string) ($sub->kode_sub_giat ?? ''), (string) ($sub->nama_sub_giat ?? ''), $pagu, $unit);
+        }
+
+        return [
+            'program' => $programs,
+            'kegiatan' => $kegiatans,
+            'sub_kegiatan' => $subKegiatans,
+            'total_pagu' => $totalPagu,
+        ];
+    }
+
+    protected function accumulateStructureEntry(array &$bucket, string $kode, string $nama, float $pagu, array $unit): void
+    {
+        $cleanNama = trim((string) preg_replace('/^[A-Za-z0-9]+\.[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)+\s+/', '', trim($nama)));
+        $cleanNama = trim((string) preg_replace('/[\s\x{00A0}]+/u', ' ', $cleanNama));
+        if ($cleanNama === '') {
+            return;
+        }
+        $key = mb_strtolower($cleanNama);
+
+        if (!isset($bucket[$key])) {
+            $bucket[$key] = [
+                'key' => $key,
+                'kode' => trim($kode),
+                'nama' => $cleanNama,
+                'pagu' => 0.0,
+                'skpds' => [],
+            ];
+        }
+
+        $bucket[$key]['pagu'] += $pagu;
+        $skpdKey = $unit['key'];
+        if (!isset($bucket[$key]['skpds'][$skpdKey])) {
+            $bucket[$key]['skpds'][$skpdKey] = [
+                'kode_skpd' => $unit['kode'],
+                'nama_skpd' => $unit['nama'],
+                'pagu' => 0.0,
+            ];
+        }
+        $bucket[$key]['skpds'][$skpdKey]['pagu'] += $pagu;
+    }
+
+    protected function diffStructureLevel(array $acuanMap, array $pembandingMap): array
+    {
+        $added = [];
+        $removed = [];
+
+        foreach ($pembandingMap as $key => $item) {
+            if (!isset($acuanMap[$key])) {
+                $skpds = array_values($item['skpds']);
+                usort($skpds, fn ($a, $b) => strnatcasecmp($a['kode_skpd'], $b['kode_skpd']));
+                $added[] = [
+                    'kode' => $item['kode'],
+                    'nama' => $item['nama'],
+                    'pagu_acuan' => 0.0,
+                    'pagu_pembanding' => $item['pagu'],
+                    'selisih' => $item['pagu'],
+                    'skpds' => $skpds,
+                ];
+            }
+        }
+
+        foreach ($acuanMap as $key => $item) {
+            if (!isset($pembandingMap[$key])) {
+                $skpds = array_values($item['skpds']);
+                usort($skpds, fn ($a, $b) => strnatcasecmp($a['kode_skpd'], $b['kode_skpd']));
+                $removed[] = [
+                    'kode' => $item['kode'],
+                    'nama' => $item['nama'],
+                    'pagu_acuan' => $item['pagu'],
+                    'pagu_pembanding' => 0.0,
+                    'selisih' => -$item['pagu'],
+                    'skpds' => $skpds,
+                ];
+            }
+        }
+
+        usort($added, fn ($a, $b) => strnatcasecmp($a['kode'], $b['kode']));
+        usort($removed, fn ($a, $b) => strnatcasecmp($a['kode'], $b['kode']));
+
+        return [
+            'added' => $added,
+            'removed' => $removed,
+            'added_count' => count($added),
+            'removed_count' => count($removed),
+        ];
+    }
 }
