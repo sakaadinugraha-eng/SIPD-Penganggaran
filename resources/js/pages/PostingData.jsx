@@ -29,7 +29,9 @@ import {
   Check,
   FolderOpen,
   BarChart3,
-  Search
+  Search,
+  ArrowUp,
+  ArrowDown
 } from 'lucide-react';
 
 export default function PostingData({ tahunAnggaran = '2026' }) {
@@ -63,7 +65,8 @@ export default function PostingData({ tahunAnggaran = '2026' }) {
   // Filter & Sort State
   const [searchQuery, setSearchQuery] = useState('');
   const [filterTahap, setFilterTahap] = useState('all');
-  const [sortOrder, setSortOrder] = useState('newest'); // 'newest' | 'oldest'
+  const [sortOrder, setSortOrder] = useState('custom'); // 'custom' | 'newest' | 'oldest'
+  const [reordering, setReordering] = useState(false);
 
   // Form State
   const [formData, setFormData] = useState({
@@ -438,8 +441,52 @@ export default function PostingData({ tahunAnggaran = '2026' }) {
     );
   }
 
-  const latestSession = sessions[0] || null;
+  const latestSession = sessions.length > 0
+    ? sessions.reduce((max, s) => (Number(s.id) > Number(max.id) ? s : max), sessions[0])
+    : null;
   const latestIsSynced = latestSession ? isSyncedWithActive(latestSession) : false;
+
+  const canReorder = sortOrder === 'custom' && filterTahap === 'all' && !searchQuery.trim();
+
+  const handleMoveSession = async (index, direction) => {
+    const targetIndex = index + direction;
+    if (targetIndex < 0 || targetIndex >= sessions.length || reordering) return;
+
+    const previous = sessions;
+    const baseSorted = [...sessions].sort((a, b) => {
+      const ua = Number(a.urutan || 0);
+      const ub = Number(b.urutan || 0);
+      return ua !== ub ? ua - ub : a.id - b.id;
+    });
+    const [moved] = baseSorted.splice(index, 1);
+    baseSorted.splice(targetIndex, 0, moved);
+    const updated = baseSorted.map((s, i) => ({ ...s, urutan: i + 1 }));
+    setSessions(updated);
+
+    try {
+      setReordering(true);
+      const res = await fetch('/api/posting/reorder', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: JSON.stringify({
+          ordered_ids: updated.map((s) => s.id),
+        }),
+      });
+      const json = await res.json();
+      if (json.status !== 'success') {
+        throw new Error(json.message || 'Gagal menyimpan urutan posting.');
+      }
+      toast.success('Urutan posisi posting diperbarui');
+    } catch (err) {
+      setSessions(previous);
+      toast.error(err.message || 'Gagal menyimpan urutan posting.');
+    } finally {
+      setReordering(false);
+    }
+  };
 
   const uniqueTahapOptions = Array.from(new Set(sessions.map((s) => s.tahap).filter(Boolean)));
 
@@ -456,7 +503,14 @@ export default function PostingData({ tahunAnggaran = '2026' }) {
       }
       return true;
     })
-    .sort((a, b) => (sortOrder === 'oldest' ? a.id - b.id : b.id - a.id));
+    .sort((a, b) => {
+      if (sortOrder === 'newest') return b.id - a.id;
+      if (sortOrder === 'oldest') return a.id - b.id;
+      const ua = Number(a.urutan || 0);
+      const ub = Number(b.urutan || 0);
+      if (ua !== ub) return ua - ub;
+      return a.id - b.id;
+    });
 
   return (
     <div className="space-y-5">
@@ -645,6 +699,7 @@ export default function PostingData({ tahunAnggaran = '2026' }) {
               onChange={(e) => setSortOrder(e.target.value)}
               className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
             >
+              <option value="custom">Urutan Kustom (Atur Posisi)</option>
               <option value="newest">Terbaru Dulu</option>
               <option value="oldest">Terlama Dulu</option>
             </select>
@@ -698,6 +753,31 @@ export default function PostingData({ tahunAnggaran = '2026' }) {
                         <span className="px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs font-extrabold tabular-nums">
                           #{idx + 1}
                         </span>
+                        {canReorder && filteredSessions.length > 1 && (
+                          <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 overflow-hidden">
+                            <button
+                              type="button"
+                              onClick={() => handleMoveSession(idx, -1)}
+                              disabled={idx === 0 || reordering}
+                              title="Geser posisi ke atas"
+                              aria-label="Geser posisi ke atas"
+                              className="p-1 text-slate-600 hover:bg-indigo-50 hover:text-indigo-700 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition"
+                            >
+                              <ArrowUp className="w-3.5 h-3.5" />
+                            </button>
+                            <span className="w-px h-4 bg-slate-200" />
+                            <button
+                              type="button"
+                              onClick={() => handleMoveSession(idx, 1)}
+                              disabled={idx === filteredSessions.length - 1 || reordering}
+                              title="Geser posisi ke bawah"
+                              aria-label="Geser posisi ke bawah"
+                              className="p-1 text-slate-600 hover:bg-indigo-50 hover:text-indigo-700 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition"
+                            >
+                              <ArrowDown className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
                         {synced ? (
                           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-bold">
                             <CheckCircle2 className="w-3 h-3" />

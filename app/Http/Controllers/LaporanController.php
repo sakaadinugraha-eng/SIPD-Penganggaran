@@ -37,8 +37,9 @@ class LaporanController extends Controller
     {
 
         $sessions = PostingSession::where('tahun_anggaran', $tahun)
+            ->orderBy('urutan', 'asc')
             ->orderBy('id', 'asc')
-            ->get(['id', 'nama_posting', 'tahap', 'tahun_anggaran', 'total_belanja', 'created_at']);
+            ->get(['id', 'nama_posting', 'tahap', 'urutan', 'tahun_anggaran', 'total_belanja', 'created_at']);
 
         $liveCount = DB::table('data_sub_keg_bl')
             ->where('tahun_anggaran', $tahun)
@@ -333,7 +334,7 @@ class LaporanController extends Controller
         $kodeAkun = trim((string) $request->query('kode_akun', 'all'));
 
         $ver = ($sourceA === 'live' || $sourceB === 'live') ? SystemLogService::getCacheVersion() : 'static';
-        $cacheKey = 'laporan_perbup_tree_v12:' . md5("{$ver}|{$tahun}|{$sourceA}|{$sourceB}|{$kodeSkpd}|{$namaSkpd}|{$sumberDana}|{$kodeAkun}");
+        $cacheKey = 'laporan_perbup_tree_v13:' . md5("{$ver}|{$tahun}|{$sourceA}|{$sourceB}|{$kodeSkpd}|{$namaSkpd}|{$sumberDana}|{$kodeAkun}");
         $ttl = ($ver === 'static') ? now()->addHours(12) : now()->addMinutes(30);
 
         try {
@@ -567,7 +568,11 @@ class LaporanController extends Controller
             $paketRaw = trim((string) ($r->subs_bl_teks ?? '')) ?: 'Tanpa Paket / Umum';
             $ketRaw = trim((string) ($r->ket_bl_teks ?? '')) ?: 'Tanpa Keterangan';
             $subNorm = $this->normalizeHierarchyKey((string) ($sub->kode_sub_giat ?? ''), (string) ($sub->nama_sub_giat ?? ''));
-            $occBucket = $subNorm . '|' . ($r->kode_akun ?? '') . '|' . $this->normalizeLabelKey($paketRaw) . '|' . $this->normalizeLabelKey($ketRaw) . '|' . mb_strtolower($komponen . '|' . $spek);
+            $idRinci = trim((string) ($r->id_rinci_sub_bl ?? ''));
+            $identityPart = ($idRinci !== '' && $idRinci !== '0')
+                ? ('id:' . $idRinci)
+                : mb_strtolower($komponen . '|' . $spek);
+            $occBucket = $subNorm . '|' . ($r->kode_akun ?? '') . '|' . $this->normalizeLabelKey($paketRaw) . '|' . $this->normalizeLabelKey($ketRaw) . '|' . $identityPart;
             $itemOccurrence[$occBucket] = ($itemOccurrence[$occBucket] ?? 0) + 1;
             $itemKey = 'item:' . md5($occBucket . '#' . $itemOccurrence[$occBucket]);
 

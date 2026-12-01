@@ -10,6 +10,7 @@ class PostingSession extends Model
     protected $guarded = [];
 
     protected $casts = [
+        'urutan' => 'integer',
         'total_belanja' => 'float',
         'total_pendapatan' => 'float',
         'total_pembiayaan_penerimaan' => 'float',

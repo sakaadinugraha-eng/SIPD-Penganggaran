@@ -19,9 +19,10 @@ class PostingController extends Controller
     {
         $tahun = $request->query('tahun', 2027);
 
-        // Ambil riwayat posting
+        // Ambil riwayat posting sesuai urutan kustom (lalu id)
         $sessions = PostingSession::where('tahun_anggaran', $tahun)
-            ->orderBy('id', 'desc')
+            ->orderBy('urutan', 'asc')
+            ->orderBy('id', 'asc')
             ->get();
 
         // Pastikan total_belanja & surplus_defisit tiap sesi memakai akumulasi real posting_rka
@@ -145,9 +146,11 @@ class PostingController extends Controller
         DB::beginTransaction();
         try {
             // 1. Simpan header sesi posting
+            $maxUrutan = (int) PostingSession::where('tahun_anggaran', $tahun)->max('urutan');
             $session = PostingSession::create([
                 'nama_posting' => $namaPosting,
                 'tahap' => $validated['tahap'],
+                'urutan' => $maxUrutan + 1,
                 'tahun_anggaran' => $tahun,
                 'keterangan' => $validated['keterangan'] ?? null,
                 'total_belanja' => $totalBelanja,
@@ -1187,6 +1190,30 @@ class PostingController extends Controller
             'summary' => [
                 'total_nilai' => $totalNilai,
             ]
+        ]);
+    }
+
+    /**
+     * Simpan urutan kustom daftar sesi posting
+     */
+    public function reorder(Request $request)
+    {
+        $validated = $request->validate([
+            'ordered_ids' => 'required|array|min:1',
+            'ordered_ids.*' => 'integer',
+        ]);
+
+        DB::transaction(function () use ($validated) {
+            foreach (array_values($validated['ordered_ids']) as $index => $id) {
+                PostingSession::where('id', $id)->update(['urutan' => $index + 1]);
+            }
+        });
+
+        SystemLogService::bumpCacheVersion();
+
+        return response()->json([
+            'status' => 'success',
+            'message' => 'Urutan posting berhasil disimpan.',
         ]);
     }
 }

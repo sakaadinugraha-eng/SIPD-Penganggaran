@@ -46,6 +46,7 @@ Route::prefix('api')->group(function () {
     // Posting & Unposting Data API
     Route::get('/posting', [PostingController::class, 'index']);
     Route::post('/posting', [PostingController::class, 'store']);
+    Route::post('/posting/reorder', [PostingController::class, 'reorder']);
     Route::get('/posting/tahapan', [PostingController::class, 'getTahapan']);
     Route::post('/posting/tahapan', [PostingController::class, 'storeTahapan']);
     Route::delete('/posting/tahapan/{id}', [PostingController::class, 'deleteTahapan']);
