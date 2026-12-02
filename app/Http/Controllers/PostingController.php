@@ -1225,7 +1225,7 @@ class PostingController extends Controller
             }
         });
 
-        SystemLogService::bumpCacheVersion();
+        SystemLogService::invalidateDashboardCache();
 
         return response()->json([
             'status' => 'success',
