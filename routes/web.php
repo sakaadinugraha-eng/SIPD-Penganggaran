@@ -65,6 +65,11 @@ Route::prefix('api')->group(function () {
     Route::get('/laporan/perbup/options', [LaporanController::class, 'getPerbupOptions']);
     Route::get('/laporan/perbup/summary', [LaporanController::class, 'getPerbupSummary']);
     Route::get('/laporan/perbup/tree', [LaporanController::class, 'getPerbupTree']);
+    Route::get('/laporan/kelengkapan-perbup/lampiran-1', [LaporanController::class, 'getKelengkapanPerbupLampiran1']);
+    Route::get('/laporan/kelengkapan-perbup/lampiran-2', [LaporanController::class, 'getKelengkapanPerbupLampiran2']);
+    Route::get('/laporan/kelengkapan-perbup/lampiran-2/export', [LaporanController::class, 'exportKelengkapanPerbupLampiran2']);
+    Route::get('/laporan/kelengkapan-perbup/lampiran-3a', [LaporanController::class, 'getKelengkapanPerbupLampiran3a']);
+    Route::get('/laporan/kelengkapan-perbup/lampiran-3a/export', [LaporanController::class, 'exportKelengkapanPerbupLampiran3a']);
     Route::get('/laporan/komparasi-struktur', [LaporanController::class, 'getKomparasiStruktur']);
 
     // User Management API

@@ -21,6 +21,7 @@ import {
   BookmarkCheck,
   Upload,
   FileBarChart2,
+  FileText,
   GitCompareArrows,
   GitBranch,
   Layers,
@@ -52,7 +53,7 @@ export default function Sidebar({
   dbInfo = null,
 }) {
   const [penganggaranOpen, setPenganggaranOpen] = useState(true);
-  const laporanTabIds = ['laporan-perbup'];
+  const laporanTabIds = ['laporan-kelengkapan-perbup', 'laporan-perbup'];
   const [laporanOpen, setLaporanOpen] = useState(
     laporanTabIds.includes(activeTab) || true
   );
@@ -91,6 +92,7 @@ export default function Sidebar({
   ];
 
   const laporanSubItems = [
+    { id: 'laporan-kelengkapan-perbup', label: 'Kelengkapan Perbup', icon: FileText },
     { id: 'laporan-perbup', label: 'Kelengkapan Perubahan Perbup', icon: GitCompareArrows },
   ];
 

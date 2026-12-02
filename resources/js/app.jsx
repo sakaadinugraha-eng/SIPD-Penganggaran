@@ -47,6 +47,7 @@ import MasterSkpd from './pages/MasterSkpd';
 import Pendapatan from './pages/Pendapatan';
 import Pembiayaan from './pages/Pembiayaan';
 import PostingData from './pages/PostingData';
+import LaporanKelengkapanPerbup from './pages/LaporanKelengkapanPerbup';
 import LaporanPerbup from './pages/LaporanPerbup';
 import KomparasiStruktur from './pages/KomparasiStruktur';
 import ImportDatabase from './pages/ImportDatabase';
@@ -59,6 +60,7 @@ const VALID_TABS = new Set([
   'pendapatan',
   'pembiayaan',
   'posting',
+  'laporan-kelengkapan-perbup',
   'laporan-perbup',
   'komparasi-struktur',
   'master-skpd',
@@ -433,6 +435,10 @@ function App() {
 
               {activeTab === 'posting' && (
                 <PostingData tahunAnggaran={tahunAnggaran} />
+              )}
+
+              {activeTab === 'laporan-kelengkapan-perbup' && (
+                <LaporanKelengkapanPerbup tahunAnggaran={tahunAnggaran} />
               )}
 
               {activeTab === 'laporan-perbup' && (

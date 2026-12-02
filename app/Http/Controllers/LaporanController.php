@@ -1452,4 +1452,1519 @@ class LaporanController extends Controller
             'removed_count' => count($removed),
         ];
     }
+
+    /**
+     * Ambil data Lampiran I Kelengkapan Perbup (Ringkasan Penjabaran APBD).
+     */
+    public function getKelengkapanPerbupLampiran1(Request $request)
+    {
+        $tahun = (int) $request->query('tahun_anggaran', date('Y'));
+        $source = trim((string) $request->query('source', 'live'));
+
+        $postingSession = null;
+        if (str_starts_with($source, 'posting:')) {
+            $postingId = (int) substr($source, 8);
+            $postingSession = PostingSession::find($postingId);
+            if (!$postingSession) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'Data posting tidak ditemukan.',
+                ], 404);
+            }
+        }
+
+        $ver = ($source === 'live') ? SystemLogService::getCacheVersion() : 'static';
+        $cacheKey = 'laporan_kelengkapan_perbup_l1_v1:' . md5("{$ver}|{$tahun}|{$source}");
+        $ttl = ($ver === 'static') ? now()->addHours(12) : now()->addMinutes(30);
+
+        $payload = $this->rememberReportCache($cacheKey, $ttl, function () use ($tahun, $source, $postingSession) {
+            return $this->buildLampiran1Payload($tahun, $source, $postingSession);
+        });
+
+        return response()->json([
+            'status' => 'success',
+            'data' => $payload,
+        ], 200, [], JSON_INVALID_UTF8_SUBSTITUTE);
+    }
+
+    protected function buildLampiran1Payload(int $tahun, string $source, ?PostingSession $postingSession): array
+    {
+        if ($postingSession) {
+            $postingId = $postingSession->id;
+            $pendapatanRows = DB::table('posting_pendapatan')
+                ->where('posting_id', $postingId)
+                ->whereNotNull('kode_akun')
+                ->where('kode_akun', '!=', '')
+                ->select('kode_akun', DB::raw('MAX(nama_akun) as nama_akun'), DB::raw('SUM(total) as total'))
+                ->groupBy('kode_akun')
+                ->get();
+
+            $belanjaRows = DB::table('posting_rka')
+                ->where('posting_id', $postingId)
+                ->whereNotNull('kode_akun')
+                ->where('kode_akun', '!=', '')
+                ->select('kode_akun', DB::raw('MAX(nama_akun) as nama_akun'), DB::raw('SUM(total_harga) as total'))
+                ->groupBy('kode_akun')
+                ->get();
+
+            $pembiayaanRows = DB::table('posting_pembiayaan')
+                ->where('posting_id', $postingId)
+                ->whereNotNull('kode_akun')
+                ->where('kode_akun', '!=', '')
+                ->select('tipe', 'kode_akun', DB::raw('MAX(nama_akun) as nama_akun'), DB::raw('SUM(total) as total'))
+                ->groupBy('tipe', 'kode_akun')
+                ->get();
+        } else {
+            $pendapatanRows = DB::table('data_pendapatan')
+                ->where('tahun_anggaran', $tahun)
+                ->where('active', 1)
+                ->whereNotNull('kode_akun')
+                ->where('kode_akun', '!=', '')
+                ->select('kode_akun', DB::raw('MAX(nama_akun) as nama_akun'), DB::raw('SUM(total) as total'))
+                ->groupBy('kode_akun')
+                ->get();
+
+            $belanjaRows = DB::table('data_rka')
+                ->where('tahun_anggaran', $tahun)
+                ->where('active', 1)
+                ->whereNotNull('kode_akun')
+                ->where('kode_akun', '!=', '')
+                ->select('kode_akun', DB::raw('MAX(nama_akun) as nama_akun'), DB::raw('SUM(total_harga) as total'))
+                ->groupBy('kode_akun')
+                ->get();
+
+            $pembiayaanRows = DB::table('data_pembiayaan')
+                ->where('tahun_anggaran', $tahun)
+                ->where('active', 1)
+                ->whereNotNull('kode_akun')
+                ->where('kode_akun', '!=', '')
+                ->select('tipe', 'kode_akun', DB::raw('MAX(nama_akun) as nama_akun'), DB::raw('SUM(total) as total'))
+                ->groupBy('tipe', 'kode_akun')
+                ->get();
+        }
+
+        // Kumpulkan semua prefix kode akun untuk lookup nama akun induk dari data_akun
+        $neededCodes = ['4', '4.1', '4.2', '4.3', '5', '5.1', '5.2', '5.3', '5.4', '6', '6.1', '6.2', '6.3'];
+        $collectPrefixes = function ($rows) use (&$neededCodes) {
+            foreach ($rows as $row) {
+                $kode = trim((string) ($row->kode_akun ?? ''));
+                if ($kode === '') {
+                    continue;
+                }
+                $parts = explode('.', $kode);
+                $acc = '';
+                foreach ($parts as $idx => $part) {
+                    $acc = $idx === 0 ? $part : ($acc . '.' . $part);
+                    $neededCodes[] = $acc;
+                }
+            }
+        };
+        $collectPrefixes($pendapatanRows);
+        $collectPrefixes($belanjaRows);
+        $collectPrefixes($pembiayaanRows);
+        $neededCodes = array_values(array_unique($neededCodes));
+
+        $akunNameMap = [
+            '4' => 'PENDAPATAN DAERAH',
+            '4.1' => 'PENDAPATAN ASLI DAERAH (PAD)',
+            '4.2' => 'PENDAPATAN TRANSFER',
+            '4.3' => 'LAIN-LAIN PENDAPATAN DAERAH YANG SAH',
+            '5' => 'BELANJA DAERAH',
+            '5.1' => 'BELANJA OPERASI',
+            '5.2' => 'BELANJA MODAL',
+            '5.3' => 'BELANJA TIDAK TERDUGA',
+            '5.4' => 'BELANJA TRANSFER',
+            '6' => 'PEMBIAYAAN DAERAH',
+            '6.1' => 'PENERIMAAN PEMBIAYAAN',
+            '6.2' => 'PENGELUARAN PEMBIAYAAN',
+            '6.3' => 'Sisa Lebih Pembiayaan Anggaran Daerah Tahun Berkenaan (SILPA)',
+        ];
+
+        // Ambil nama akun dari data_akun (utamakan tahun_anggaran sama, fallback ke tahun lain jika belum ada)
+        if (!empty($neededCodes)) {
+            $fallbackAkuns = DB::table('data_akun')
+                ->where('active', 1)
+                ->whereIn('kode_akun', $neededCodes)
+                ->select('kode_akun', 'nama_akun', 'tahun_anggaran')
+                ->orderByRaw('CASE WHEN tahun_anggaran = ? THEN 1 ELSE 0 END ASC', [$tahun])
+                ->get();
+
+            foreach ($fallbackAkuns as $ak) {
+                $k = trim((string) $ak->kode_akun);
+                $n = trim((string) $ak->nama_akun);
+                if ($k !== '' && $n !== '') {
+                    $akunNameMap[$k] = $this->cleanAkunName($n, $k);
+                }
+            }
+        }
+
+        $buildHierarchy = function ($leafRows, string $rootCode) use (&$akunNameMap) {
+            $nodes = [];
+            $totalSection = 0.0;
+
+            foreach ($leafRows as $row) {
+                $kode = trim((string) ($row->kode_akun ?? ''));
+                $amount = (float) ($row->total ?? 0);
+                if ($kode === '' || abs($amount) < 0.0001) {
+                    continue;
+                }
+
+                $parts = explode('.', $kode);
+                $leafName = $this->cleanAkunName((string) ($row->nama_akun ?? ''), $kode);
+                $totalSection += $amount;
+
+                $acc = '';
+                $count = count($parts);
+                foreach ($parts as $idx => $part) {
+                    $acc = $idx === 0 ? $part : ($acc . '.' . $part);
+                    $level = $idx + 1;
+                    if (!isset($nodes[$acc])) {
+                        $resolvedName = $akunNameMap[$acc] ?? ($idx === $count - 1 && $leafName !== '' ? $leafName : $acc);
+                        $nodes[$acc] = [
+                            'kode' => $acc,
+                            'uraian' => $resolvedName,
+                            'level' => $level,
+                            'jumlah' => 0.0,
+                        ];
+                    }
+                    $nodes[$acc]['jumlah'] += $amount;
+                }
+            }
+
+            if (empty($nodes)) {
+                return ['rows' => [], 'total' => 0.0];
+            }
+
+            uksort($nodes, fn ($a, $b) => strnatcasecmp($a, $b));
+
+            $result = [];
+            foreach ($nodes as $node) {
+                // Baris level 1 (4, 5, 6) pada Lampiran I tidak menampilkan angka di kolom Jumlah
+                if ($node['level'] === 1) {
+                    $result[] = [
+                        'kode' => $node['kode'],
+                        'uraian' => $node['uraian'],
+                        'level' => 1,
+                        'row_type' => 'section',
+                        'jumlah' => null,
+                    ];
+                } else {
+                    $result[] = [
+                        'kode' => $node['kode'],
+                        'uraian' => $node['uraian'],
+                        'level' => $node['level'],
+                        'row_type' => 'account',
+                        'jumlah' => round($node['jumlah'], 2),
+                    ];
+                }
+            }
+
+            return ['rows' => $result, 'total' => round($totalSection, 2)];
+        };
+
+        $pendapatanData = $buildHierarchy($pendapatanRows, '4');
+        $belanjaData = $buildHierarchy($belanjaRows, '5');
+
+        $penerimaanLeaf = collect($pembiayaanRows)->filter(function ($r) {
+            return strtolower((string) ($r->tipe ?? '')) === 'penerimaan' || str_starts_with((string) ($r->kode_akun ?? ''), '6.1');
+        })->all();
+        $pengeluaranLeaf = collect($pembiayaanRows)->filter(function ($r) {
+            return strtolower((string) ($r->tipe ?? '')) === 'pengeluaran' || str_starts_with((string) ($r->kode_akun ?? ''), '6.2');
+        })->all();
+
+        $penerimaanData = $buildHierarchy($penerimaanLeaf, '6.1');
+        $pengeluaranData = $buildHierarchy($pengeluaranLeaf, '6.2');
+
+        $totalPendapatan = $pendapatanData['total'];
+        $totalBelanja = $belanjaData['total'];
+        $surplusDefisit = round($totalPendapatan - $totalBelanja, 2);
+        $totalPenerimaan = $penerimaanData['total'];
+        $totalPengeluaran = $pengeluaranData['total'];
+        $pembiayaanNetto = round($totalPenerimaan - $totalPengeluaran, 2);
+        $silpa = round($surplusDefisit + $pembiayaanNetto, 2);
+
+        $rows = [];
+
+        // Bagian 4: Pendapatan Daerah
+        if (!empty($pendapatanData['rows'])) {
+            foreach ($pendapatanData['rows'] as $r) {
+                $rows[] = $r;
+            }
+            $rows[] = [
+                'kode' => '',
+                'uraian' => 'Jumlah Pendapatan',
+                'level' => 2,
+                'row_type' => 'subtotal',
+                'jumlah' => $totalPendapatan,
+            ];
+        }
+
+        // Bagian 5: Belanja Daerah
+        if (!empty($belanjaData['rows'])) {
+            foreach ($belanjaData['rows'] as $r) {
+                $rows[] = $r;
+            }
+            $rows[] = [
+                'kode' => '',
+                'uraian' => 'Jumlah Belanja',
+                'level' => 2,
+                'row_type' => 'subtotal',
+                'jumlah' => $totalBelanja,
+            ];
+            $rows[] = [
+                'kode' => '',
+                'uraian' => 'Total Surplus/(Defisit)',
+                'level' => 2,
+                'row_type' => 'surplus_defisit',
+                'jumlah' => $surplusDefisit,
+            ];
+        }
+
+        // Bagian 6: Pembiayaan Daerah
+        $penerimaanRowsOut = array_values(array_filter($penerimaanData['rows'], fn ($r) => $r['level'] > 1));
+        $pengeluaranRowsOut = array_values(array_filter($pengeluaranData['rows'], fn ($r) => $r['level'] > 1));
+
+        if (!empty($penerimaanRowsOut) || !empty($pengeluaranRowsOut)) {
+            $rows[] = [
+                'kode' => '6',
+                'uraian' => $akunNameMap['6'] ?? 'PEMBIAYAAN DAERAH',
+                'level' => 1,
+                'row_type' => 'section',
+                'jumlah' => null,
+            ];
+
+            if (!empty($penerimaanRowsOut)) {
+                foreach ($penerimaanRowsOut as $r) {
+                    $rows[] = $r;
+                }
+                $rows[] = [
+                    'kode' => '',
+                    'uraian' => 'Jumlah Penerimaan Pembiayaan',
+                    'level' => 2,
+                    'row_type' => 'subtotal',
+                    'jumlah' => $totalPenerimaan,
+                ];
+            }
+
+            if (!empty($pengeluaranRowsOut)) {
+                foreach ($pengeluaranRowsOut as $r) {
+                    $rows[] = $r;
+                }
+                $rows[] = [
+                    'kode' => '',
+                    'uraian' => 'Jumlah Pengeluaran Pembiayaan',
+                    'level' => 2,
+                    'row_type' => 'subtotal',
+                    'jumlah' => $totalPengeluaran,
+                ];
+            }
+
+            $rows[] = [
+                'kode' => '',
+                'uraian' => 'Pembiayaan Netto',
+                'level' => 2,
+                'row_type' => 'netto',
+                'jumlah' => $pembiayaanNetto,
+            ];
+            $rows[] = [
+                'kode' => '6.3',
+                'uraian' => $akunNameMap['6.3'] ?? 'Sisa Lebih Pembiayaan Anggaran Daerah Tahun Berkenaan (SILPA)',
+                'level' => 2,
+                'row_type' => 'silpa',
+                'jumlah' => $silpa,
+            ];
+        }
+
+        $sourceLabel = $postingSession
+            ? "{$postingSession->nama_posting} ({$postingSession->tahap})"
+            : 'Data Aktif Saat Ini (Live)';
+
+        return [
+            'meta' => [
+                'tahun_anggaran' => $tahun,
+                'source' => $source,
+                'source_label' => $sourceLabel,
+                'pemda' => 'KABUPATEN KEDIRI',
+                'kabupaten_kota' => 'Kabupaten Kediri',
+                'jabatan_kepala_daerah' => 'Bupati',
+                'nama_kepala_daerah' => 'H. HANINDHITO HIMAWAN PRAMANA, S.H.',
+                'lampiran' => 'Lampiran I',
+                'judul' => 'RINGKASAN PENJABARAN APBD YANG DIKLASIFIKASI MENURUT KELOMPOK, JENIS, OBJEK, RINCIAN OBJEK PENDAPATAN, BELANJA, DAN PEMBIAYAAN',
+            ],
+            'summary' => [
+                'total_pendapatan' => $totalPendapatan,
+                'total_belanja' => $totalBelanja,
+                'surplus_defisit' => $surplusDefisit,
+                'total_penerimaan_pembiayaan' => $totalPenerimaan,
+                'total_pengeluaran_pembiayaan' => $totalPengeluaran,
+                'pembiayaan_netto' => $pembiayaanNetto,
+                'silpa' => $silpa,
+            ],
+            'rows' => $rows,
+        ];
+    }
+
+    /**
+     * Ambil data Lampiran II Kelengkapan Perbup dengan filter SKPD dan paginasi agar cepat di browser.
+     */
+    public function getKelengkapanPerbupLampiran2(Request $request)
+    {
+        $tahun = (int) $request->query('tahun_anggaran', date('Y'));
+        $source = trim((string) $request->query('source', 'live'));
+        $kodeSkpd = trim((string) $request->query('kode_skpd', 'all'));
+        $search = mb_strtolower(trim((string) $request->query('search', '')));
+        $page = max(1, (int) $request->query('page', 1));
+        $perPage = min(1000, max(50, (int) $request->query('per_page', 300)));
+
+        $postingSession = null;
+        if (str_starts_with($source, 'posting:')) {
+            $postingId = (int) substr($source, 8);
+            $postingSession = PostingSession::find($postingId);
+            if (!$postingSession) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'Data posting tidak ditemukan.',
+                ], 404);
+            }
+        }
+
+        $payload = $this->getCachedLampiran2Payload($tahun, $source, $postingSession);
+        $rows = $payload['rows'];
+
+        if ($kodeSkpd !== '' && $kodeSkpd !== 'all') {
+            $rows = array_values(array_filter($rows, function ($r) use ($kodeSkpd) {
+                return ($r['skpd_kode'] ?? '') === $kodeSkpd;
+            }));
+        }
+
+        if ($search !== '') {
+            $rows = array_values(array_filter($rows, function ($r) use ($search) {
+                return str_contains(mb_strtolower((string) ($r['col_a'] ?? '')), $search)
+                    || str_contains(mb_strtolower((string) ($r['col_b'] ?? '')), $search);
+            }));
+        }
+
+        $totalRows = count($rows);
+        $lastPage = max(1, (int) ceil($totalRows / $perPage));
+        $page = min($page, $lastPage);
+        $offset = ($page - 1) * $perPage;
+        $pagedRows = array_slice($rows, $offset, $perPage);
+
+        return response()->json([
+            'status' => 'success',
+            'data' => [
+                'meta' => $payload['meta'],
+                'skpd_options' => $payload['skpd_options'],
+                'pagination' => [
+                    'page' => $page,
+                    'per_page' => $perPage,
+                    'total_rows' => $totalRows,
+                    'last_page' => $lastPage,
+                ],
+                'rows' => $pagedRows,
+            ],
+        ], 200, [], JSON_INVALID_UTF8_SUBSTITUTE);
+    }
+
+    /**
+     * Streaming export Lampiran II langsung dari server (Excel, Word, CSV, Print/PDF) agar cepat tanpa membebani browser.
+     */
+    public function exportKelengkapanPerbupLampiran2(Request $request)
+    {
+        $tahun = (int) $request->query('tahun_anggaran', date('Y'));
+        $source = trim((string) $request->query('source', 'live'));
+        $format = strtolower(trim((string) $request->query('format', 'excel')));
+        $kodeSkpd = trim((string) $request->query('kode_skpd', 'all'));
+
+        $postingSession = null;
+        if (str_starts_with($source, 'posting:')) {
+            $postingId = (int) substr($source, 8);
+            $postingSession = PostingSession::find($postingId);
+            if (!$postingSession) {
+                abort(404, 'Data posting tidak ditemukan.');
+            }
+        }
+
+        $payload = $this->getCachedLampiran2Payload($tahun, $source, $postingSession);
+        $meta = $payload['meta'];
+        $rows = $payload['rows'];
+
+        if ($kodeSkpd !== '' && $kodeSkpd !== 'all') {
+            $rows = array_values(array_filter($rows, function ($r) use ($kodeSkpd) {
+                return ($r['skpd_kode'] ?? '') === $kodeSkpd;
+            }));
+        }
+
+        $baseName = "Lampiran II APBD Penjabaran {$tahun}";
+        $esc = fn ($v) => htmlspecialchars((string) ($v ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+
+        if ($format === 'csv') {
+            return response()->streamDownload(function () use ($rows) {
+                $out = fopen('php://output', 'w');
+                fwrite($out, "\xEF\xBB\xBF");
+                fputcsv($out, ['Kode Rekening', 'Uraian', 'Jumlah (Rp)', 'Dasar Hukum']);
+                foreach ($rows as $r) {
+                    fputcsv($out, [
+                        $r['col_a'] ?? '',
+                        $r['col_b'] ?? '',
+                        $r['col_c'] !== null ? number_format((float) $r['col_c'], 2, '.', '') : '',
+                        $r['col_d'] ?? '',
+                    ]);
+                }
+                fclose($out);
+            }, "{$baseName}.csv", ['Content-Type' => 'text/csv; charset=UTF-8']);
+        }
+
+        if ($format === 'excel') {
+            return response()->streamDownload(function () use ($rows, $meta, $esc) {
+                echo "\xEF\xBB\xBF";
+                echo '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">';
+                echo '<head><meta charset="utf-8" /><style>';
+                echo 'table { border-collapse: collapse; font-family: Arial, Calibri, sans-serif; font-size: 10pt; }';
+                echo '.no-border td { border: none; padding: 2px 4px; }';
+                echo '.title-cell { border: none; text-align: center; font-weight: bold; font-size: 10.5pt; padding: 3px 4px; }';
+                echo 'th, td.txt, td.num { border: 1px solid #000000; padding: 4px 6px; vertical-align: top; }';
+                echo 'th { background: #e2e8f0; color: #000000; font-weight: bold; text-align: center; vertical-align: middle; }';
+                echo '.txt { text-align: left; mso-number-format:"\@"; white-space: normal; }';
+                echo '.num { text-align: right; mso-number-format:"\#\,\#\#0\.00;\(\#\,\#\#0\.00\)"; white-space: nowrap; }';
+                echo '</style></head><body>';
+                echo '<table><colgroup><col width="165" /><col width="460" /><col width="170" /><col width="110" /></colgroup>';
+                echo '<tr class="no-border"><td></td><td></td><td style="text-align:right;font-weight:bold;">Lampiran II :</td><td>Rancangan Peraturan Kepala Daerah</td></tr>';
+                echo '<tr class="no-border"><td></td><td></td><td></td><td>Nomor : ..............................</td></tr>';
+                echo '<tr class="no-border"><td></td><td></td><td></td><td>Tanggal : ..............................</td></tr>';
+                echo '<tr class="no-border"><td colspan="4"></td></tr>';
+                echo '<tr><td colspan="4" class="title-cell">' . $esc($meta['pemda']) . '</td></tr>';
+                echo '<tr><td colspan="4" class="title-cell">RINCIAN APBD MENURUT URUSAN PEMERINTAHAN DAERAH, ORGANISASI, PROGRAM, KEGIATAN,</td></tr>';
+                echo '<tr><td colspan="4" class="title-cell">SUB KEGIATAN, KELOMPOK, JENIS PENDAPATAN, BELANJA, DAN PEMBIAYAAN</td></tr>';
+                echo '<tr><td colspan="4" class="title-cell">TAHUN ANGGARAN ' . $esc($meta['tahun_anggaran']) . '</td></tr>';
+                echo '<thead><tr><th>Kode Rekening</th><th>Uraian</th><th>Jumlah (Rp)</th><th>Dasar Hukum</th></tr>';
+                echo '<tr><th>1</th><th>2</th><th>3</th><th>4</th></tr></thead><tbody>';
+
+                foreach ($rows as $r) {
+                    $bold = !empty($r['bold']);
+                    $fw = $bold ? 'bold' : 'normal';
+                    $bg = ($r['row_type'] ?? '') === 'major_section' ? '#e2e8f0' : '#ffffff';
+                    $colC = $r['col_c'] !== null
+                        ? '<td class="num">' . number_format((float) $r['col_c'], 2, '.', '') . '</td>'
+                        : '<td class="num"></td>';
+                    echo '<tr style="background:' . $bg . ';font-weight:' . $fw . ';">';
+                    if (($r['row_type'] ?? '') === 'major_section') {
+                        echo '<td class="txt" colspan="4">' . $esc($r['col_a']) . '</td>';
+                    } else {
+                        echo '<td class="txt">' . $esc($r['col_a']) . '</td>';
+                        echo '<td class="txt">' . $esc($r['col_b']) . '</td>';
+                        echo $colC;
+                        echo '<td class="txt">' . $esc($r['col_d']) . '</td>';
+                    }
+                    echo '</tr>';
+                }
+
+                echo '<tr class="no-border"><td colspan="4"></td></tr>';
+                echo '<tr class="no-border"><td></td><td></td><td colspan="2" style="text-align:center;">' . $esc($meta['kabupaten_kota']) . ', ..............................</td></tr>';
+                echo '<tr class="no-border"><td></td><td></td><td colspan="2" style="text-align:center;">' . $esc($meta['jabatan_kepala_daerah']) . '</td></tr>';
+                echo '<tr class="no-border"><td colspan="4" style="height:36px;"></td></tr>';
+                echo '<tr class="no-border"><td></td><td></td><td colspan="2" style="text-align:center;font-weight:bold;text-decoration:underline;">' . $esc($meta['nama_kepala_daerah']) . '</td></tr>';
+                echo '</tbody></table></body></html>';
+            }, "{$baseName}.xls", ['Content-Type' => 'application/vnd.ms-excel; charset=UTF-8']);
+        }
+
+        // Word (.doc) atau Print/PDF (HTML siap cetak)
+        $isWord = $format === 'word';
+        $renderHtml = function () use ($rows, $meta, $esc, $isWord) {
+            $wordAttrs = $isWord
+                ? 'xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"'
+                : '';
+            $wordXml = $isWord
+                ? '<!--[if gte mso 9]><xml><w:WordDocument><w:View>Print</w:View><w:Zoom>100</w:Zoom><w:DoNotOptimizeForBrowser/></w:WordDocument></xml><![endif]-->'
+                : '';
+
+            echo '<!DOCTYPE html><html ' . $wordAttrs . '><head><meta charset="utf-8" />';
+            echo '<title>Lampiran II APBD Penjabaran ' . $esc($meta['tahun_anggaran']) . '</title>' . $wordXml;
+            echo '<style>@page { size: A4 portrait; margin: 10mm; } body { font-family: Arial, Calibri, sans-serif; font-size: 8pt; color: #0f172a; margin: 0; padding: 6px; }';
+            echo '.meta-top { width: 100%; border-collapse: collapse; margin-bottom: 8px; font-size: 8pt; } .meta-top td { border: none; padding: 1.5px 3px; }';
+            echo '.doc-header { text-align: center; font-weight: bold; margin-bottom: 8px; line-height: 1.3; font-size: 9pt; }';
+            echo 'table.main { width: 100%; border-collapse: collapse; font-size: 7.5pt; } table.main thead { display: table-header-group; }';
+            echo 'table.main th, table.main td { border: 1px solid #334155; padding: 3px 4px; vertical-align: top; }';
+            echo 'table.main th { background: #e2e8f0; color: #0f172a; font-weight: bold; text-align: center; }';
+            echo '.ttd-wrap { width: 100%; margin-top: 20px; border-collapse: collapse; font-size: 8pt; page-break-inside: avoid; } .ttd-wrap td { border: none; text-align: center; padding: 2px 4px; }</style>';
+            echo '</head><body>';
+            echo '<table class="meta-top"><tr><td style="width:52%;"></td><td style="width:14%;font-weight:bold;text-align:right;">Lampiran II :</td><td style="width:34%;">Rancangan Peraturan Kepala Daerah</td></tr>';
+            echo '<tr><td></td><td></td><td>Nomor : ..............................</td></tr><tr><td></td><td></td><td>Tanggal : ..............................</td></tr></table>';
+            echo '<div class="doc-header"><div>' . $esc($meta['pemda']) . '</div><div>RINCIAN APBD MENURUT URUSAN PEMERINTAHAN DAERAH, ORGANISASI, PROGRAM, KEGIATAN,</div><div>SUB KEGIATAN, KELOMPOK, JENIS PENDAPATAN, BELANJA, DAN PEMBIAYAAN</div><div>TAHUN ANGGARAN ' . $esc($meta['tahun_anggaran']) . '</div></div>';
+            echo '<table class="main"><colgroup><col style="width:18%;" /><col style="width:50%;" /><col style="width:20%;" /><col style="width:12%;" /></colgroup>';
+            echo '<thead><tr><th>Kode Rekening</th><th>Uraian</th><th>Jumlah (Rp)</th><th>Dasar Hukum</th></tr><tr><th>1</th><th>2</th><th>3</th><th>4</th></tr></thead><tbody>';
+
+            foreach ($rows as $r) {
+                $fw = !empty($r['bold']) ? 'bold' : 'normal';
+                $bg = ($r['row_type'] ?? '') === 'major_section' ? '#e2e8f0' : '#ffffff';
+                echo '<tr style="background:' . $bg . ';font-weight:' . $fw . ';">';
+                if (($r['row_type'] ?? '') === 'major_section') {
+                    echo '<td colspan="4">' . $esc($r['col_a']) . '</td>';
+                } else {
+                    $numFormatted = '';
+                    if ($r['col_c'] !== null) {
+                        $val = (float) $r['col_c'];
+                        $abs = number_format(abs($val), 2, ',', '.');
+                        $numFormatted = $val < 0 ? "({$abs})" : $abs;
+                    }
+                    echo '<td style="white-space:nowrap;">' . $esc($r['col_a']) . '</td>';
+                    echo '<td>' . $esc($r['col_b']) . '</td>';
+                    echo '<td style="text-align:right;white-space:nowrap;">' . $esc($numFormatted) . '</td>';
+                    echo '<td>' . $esc($r['col_d']) . '</td>';
+                }
+                echo '</tr>';
+            }
+
+            echo '</tbody></table>';
+            echo '<table class="ttd-wrap"><tr><td style="width:52%;"></td><td style="width:48%;">' . $esc($meta['kabupaten_kota']) . ', ..............................</td></tr>';
+            echo '<tr><td></td><td>' . $esc($meta['jabatan_kepala_daerah']) . '</td></tr><tr><td colspan="2" style="height:44px;"></td></tr>';
+            echo '<tr><td></td><td style="font-weight:bold;text-decoration:underline;">' . $esc($meta['nama_kepala_daerah']) . '</td></tr></table>';
+            if (!$isWord) {
+                echo '<script>window.addEventListener("load", function(){ setTimeout(function(){ window.print(); }, 300); });</script>';
+            }
+            echo '</body></html>';
+        };
+
+        if ($isWord) {
+            return response()->streamDownload($renderHtml, "{$baseName}.doc", [
+                'Content-Type' => 'application/msword; charset=UTF-8',
+            ]);
+        }
+
+        return response()->stream($renderHtml, 200, [
+            'Content-Type' => 'text/html; charset=UTF-8',
+        ]);
+    }
+
+    protected function getCachedLampiran2Payload(int $tahun, string $source, ?PostingSession $postingSession): array
+    {
+        $ver = ($source === 'live') ? SystemLogService::getCacheVersion() : 'static';
+        $cacheKey = 'laporan_kelengkapan_perbup_l2_v1:' . md5("{$ver}|{$tahun}|{$source}");
+        $ttl = ($ver === 'static') ? now()->addHours(12) : now()->addMinutes(30);
+
+        return $this->rememberReportCache($cacheKey, $ttl, function () use ($tahun, $source, $postingSession) {
+            return $this->buildLampiran2Payload($tahun, $source, $postingSession);
+        });
+    }
+
+    protected function buildLampiran2Payload(int $tahun, string $source, ?PostingSession $postingSession): array
+    {
+        if ($postingSession) {
+            $postingId = $postingSession->id;
+            $pendapatanRows = DB::table('posting_pendapatan')
+                ->where('posting_id', $postingId)
+                ->whereNotNull('kode_akun')
+                ->where('kode_akun', '!=', '')
+                ->select('kode_akun', DB::raw('MAX(nama_akun) as nama_akun'), DB::raw('SUM(total) as total'))
+                ->groupBy('kode_akun')
+                ->get();
+
+            $subKegRows = DB::table('posting_sub_keg_bl')
+                ->where('posting_id', $postingId)
+                ->select(
+                    'kode_sbl',
+                    'kode_skpd',
+                    'nama_skpd',
+                    'kode_sub_skpd',
+                    'nama_sub_skpd',
+                    'kode_bidang_urusan',
+                    'nama_bidang_urusan',
+                    'kode_program',
+                    'nama_program',
+                    'kode_giat',
+                    'nama_giat',
+                    'kode_sub_giat',
+                    'nama_sub_giat',
+                    'indikator'
+                )
+                ->get();
+
+            $rkaRows = DB::table('posting_rka')
+                ->where('posting_id', $postingId)
+                ->whereNotNull('kode_akun')
+                ->where('kode_akun', '!=', '')
+                ->select('kode_sbl', 'kode_akun', DB::raw('MAX(nama_akun) as nama_akun'), DB::raw('SUM(total_harga) as total'))
+                ->groupBy('kode_sbl', 'kode_akun')
+                ->get();
+
+            $capaianRows = DB::table('posting_capaian_prog')
+                ->where('posting_id', $postingId)
+                ->select('kode_sbl', 'capaianteks')
+                ->get();
+
+            $indikatorRows = DB::table('posting_indikator')
+                ->where('posting_id', $postingId)
+                ->select('kode_sbl', 'tipe', 'outputteks', 'tolok_ukur_sub')
+                ->get();
+
+            $pembiayaanRows = DB::table('posting_pembiayaan')
+                ->where('posting_id', $postingId)
+                ->whereNotNull('kode_akun')
+                ->where('kode_akun', '!=', '')
+                ->select('tipe', 'kode_akun', DB::raw('MAX(nama_akun) as nama_akun'), DB::raw('SUM(total) as total'))
+                ->groupBy('tipe', 'kode_akun')
+                ->get();
+        } else {
+            $pendapatanRows = DB::table('data_pendapatan')
+                ->where('tahun_anggaran', $tahun)
+                ->where('active', 1)
+                ->whereNotNull('kode_akun')
+                ->where('kode_akun', '!=', '')
+                ->select('kode_akun', DB::raw('MAX(nama_akun) as nama_akun'), DB::raw('SUM(total) as total'))
+                ->groupBy('kode_akun')
+                ->get();
+
+            $subKegRows = DB::table('data_sub_keg_bl')
+                ->where('tahun_anggaran', $tahun)
+                ->where('active', 1)
+                ->select(
+                    'kode_sbl',
+                    'kode_skpd',
+                    'nama_skpd',
+                    'kode_sub_skpd',
+                    'nama_sub_skpd',
+                    'kode_bidang_urusan',
+                    'nama_bidang_urusan',
+                    'kode_program',
+                    'nama_program',
+                    'kode_giat',
+                    'nama_giat',
+                    'kode_sub_giat',
+                    'nama_sub_giat',
+                    'indikator'
+                )
+                ->get();
+
+            $rkaRows = DB::table('data_rka')
+                ->where('tahun_anggaran', $tahun)
+                ->where('active', 1)
+                ->whereNotNull('kode_akun')
+                ->where('kode_akun', '!=', '')
+                ->select('kode_sbl', 'kode_akun', DB::raw('MAX(nama_akun) as nama_akun'), DB::raw('SUM(total_harga) as total'))
+                ->groupBy('kode_sbl', 'kode_akun')
+                ->get();
+
+            $capaianRows = DB::table('data_capaian_prog_sub_keg')
+                ->where('tahun_anggaran', $tahun)
+                ->where('active', 1)
+                ->select('kode_sbl', 'capaianteks')
+                ->get();
+
+            $indikatorRows = DB::table('data_sub_keg_indikator')
+                ->where('tahun_anggaran', $tahun)
+                ->where('active', 1)
+                ->select('kode_sbl', 'tipe', 'outputteks', 'tolok_ukur_sub')
+                ->get();
+
+            $pembiayaanRows = DB::table('data_pembiayaan')
+                ->where('tahun_anggaran', $tahun)
+                ->where('active', 1)
+                ->whereNotNull('kode_akun')
+                ->where('kode_akun', '!=', '')
+                ->select('tipe', 'kode_akun', DB::raw('MAX(nama_akun) as nama_akun'), DB::raw('SUM(total) as total'))
+                ->groupBy('tipe', 'kode_akun')
+                ->get();
+        }
+
+        // Lookup nama akun induk dari data_akun
+        $neededCodes = ['4', '4.1', '4.2', '4.3', '5', '5.1', '5.2', '5.3', '5.4', '6', '6.1', '6.2'];
+        $collectPrefixes = function ($list) use (&$neededCodes) {
+            foreach ($list as $item) {
+                $kode = trim((string) ($item->kode_akun ?? ''));
+                if ($kode === '') {
+                    continue;
+                }
+                $acc = '';
+                foreach (explode('.', $kode) as $idx => $part) {
+                    $acc = $idx === 0 ? $part : ($acc . '.' . $part);
+                    $neededCodes[] = $acc;
+                }
+            }
+        };
+        $collectPrefixes($pendapatanRows);
+        $collectPrefixes($rkaRows);
+        $collectPrefixes($pembiayaanRows);
+        $neededCodes = array_values(array_unique($neededCodes));
+
+        $akunNameMap = [
+            '4' => 'PENDAPATAN DAERAH',
+            '4.1' => 'PENDAPATAN ASLI DAERAH (PAD)',
+            '4.2' => 'PENDAPATAN TRANSFER',
+            '4.3' => 'LAIN-LAIN PENDAPATAN DAERAH YANG SAH',
+            '5' => 'BELANJA DAERAH',
+            '5.1' => 'BELANJA OPERASI',
+            '5.2' => 'BELANJA MODAL',
+            '5.3' => 'BELANJA TIDAK TERDUGA',
+            '5.4' => 'BELANJA TRANSFER',
+            '6' => 'PEMBIAYAAN DAERAH',
+            '6.1' => 'PENERIMAAN PEMBIAYAAN',
+            '6.2' => 'PENGELUARAN PEMBIAYAAN',
+        ];
+
+        if (!empty($neededCodes)) {
+            foreach (array_chunk($neededCodes, 1000) as $chunk) {
+                $akuns = DB::table('data_akun')
+                    ->where('active', 1)
+                    ->whereIn('kode_akun', $chunk)
+                    ->select('kode_akun', 'nama_akun', 'tahun_anggaran')
+                    ->orderByRaw('CASE WHEN tahun_anggaran = ? THEN 1 ELSE 0 END ASC', [$tahun])
+                    ->get();
+                foreach ($akuns as $ak) {
+                    $k = trim((string) $ak->kode_akun);
+                    $n = trim((string) $ak->nama_akun);
+                    if ($k !== '' && $n !== '') {
+                        $akunNameMap[$k] = $this->cleanAkunName($n, $k);
+                    }
+                }
+            }
+        }
+
+        // Helper bangun hierarki akun Pendapatan / Pembiayaan (dengan angka di semua level)
+        $buildFlatAccountRows = function ($leafRows) use (&$akunNameMap) {
+            $nodes = [];
+            foreach ($leafRows as $row) {
+                $kode = trim((string) ($row->kode_akun ?? ''));
+                $amount = (float) ($row->total ?? 0);
+                if ($kode === '' || abs($amount) < 0.0001) {
+                    continue;
+                }
+                $parts = explode('.', $kode);
+                $leafName = $this->cleanAkunName((string) ($row->nama_akun ?? ''), $kode);
+                $acc = '';
+                $cnt = count($parts);
+                foreach ($parts as $idx => $part) {
+                    $acc = $idx === 0 ? $part : ($acc . '.' . $part);
+                    $level = $idx + 1;
+                    if (!isset($nodes[$acc])) {
+                        $nodes[$acc] = [
+                            'kode' => $acc,
+                            'uraian' => $akunNameMap[$acc] ?? ($idx === $cnt - 1 && $leafName !== '' ? $leafName : $acc),
+                            'level' => $level,
+                            'jumlah' => 0.0,
+                        ];
+                    }
+                    $nodes[$acc]['jumlah'] += $amount;
+                }
+            }
+            uksort($nodes, fn ($a, $b) => strnatcasecmp($a, $b));
+            return array_values($nodes);
+        };
+
+        $rows = [];
+
+        // 1. BAGIAN PENDAPATAN DAERAH
+        $pendNodes = $buildFlatAccountRows($pendapatanRows);
+        if (!empty($pendNodes)) {
+            $rows[] = [
+                'col_a' => 'PENDAPATAN DAERAH',
+                'col_b' => '',
+                'col_c' => null,
+                'col_d' => '',
+                'row_type' => 'major_section',
+                'bold' => true,
+                'skpd_kode' => '',
+            ];
+            foreach ($pendNodes as $n) {
+                $rows[] = [
+                    'col_a' => $n['kode'],
+                    'col_b' => $n['uraian'],
+                    'col_c' => round($n['jumlah'], 2),
+                    'col_d' => '',
+                    'row_type' => 'account',
+                    'bold' => $n['level'] <= 4,
+                    'skpd_kode' => '',
+                ];
+            }
+        }
+
+        // 2. BAGIAN BELANJA DAERAH
+        $urusanLabels = [
+            '1' => 'URUSAN PEMERINTAHAN WAJIB YANG BERKAITAN DENGAN PELAYANAN DASAR',
+            '2' => 'URUSAN PEMERINTAHAN WAJIB YANG TIDAK BERKAITAN DENGAN PELAYANAN DASAR',
+            '3' => 'URUSAN PEMERINTAHAN PILIHAN',
+            '4' => 'UNSUR PENDUKUNG URUSAN PEMERINTAHAN',
+            '5' => 'UNSUR PENUNJANG URUSAN PEMERINTAHAN',
+            '6' => 'UNSUR PENGAWASAN URUSAN PEMERINTAHAN',
+            '7' => 'UNSUR KEWILAYAHAN',
+            '8' => 'UNSUR PEMERINTAHAN UMUM',
+        ];
+
+        $capaianBySbl = [];
+        foreach ($capaianRows as $c) {
+            $sbl = (string) ($c->kode_sbl ?? '');
+            $txt = trim((string) ($c->capaianteks ?? ''));
+            if ($sbl !== '' && $txt !== '') {
+                $capaianBySbl[$sbl][] = $txt;
+            }
+        }
+
+        $kegIndikatorBySbl = [];
+        $subIndikatorBySbl = [];
+        foreach ($indikatorRows as $ind) {
+            $sbl = (string) ($ind->kode_sbl ?? '');
+            if ($sbl === '') {
+                continue;
+            }
+            $txt = trim((string) ($ind->outputteks ?: $ind->tolok_ukur_sub ?: ''));
+            if ($txt === '') {
+                continue;
+            }
+            if (strtolower((string) ($ind->tipe ?? '')) === 'kegiatan') {
+                $kegIndikatorBySbl[$sbl][] = $txt;
+            } else {
+                $subIndikatorBySbl[$sbl][] = $txt;
+            }
+        }
+
+        $rkaBySbl = [];
+        foreach ($rkaRows as $rka) {
+            $sbl = (string) ($rka->kode_sbl ?? '');
+            if ($sbl === '') {
+                continue;
+            }
+            $rkaBySbl[$sbl][] = $rka;
+        }
+
+        // Susun pohon Belanja: Urusan -> Bidang Urusan -> SKPD -> Sub SKPD -> Program -> Kegiatan -> Sub Kegiatan -> RKA
+        $tree = [];
+        $skpdOptionsMap = [];
+
+        foreach ($subKegRows as $sk) {
+            $sbl = (string) ($sk->kode_sbl ?? '');
+            $rkaList = $rkaBySbl[$sbl] ?? [];
+            if (empty($rkaList)) {
+                continue;
+            }
+
+            $kodeSkpd = trim((string) ($sk->kode_skpd ?? ''));
+            $namaSkpd = trim((string) ($sk->nama_skpd ?? ''));
+            $kodeSubSkpd = trim((string) ($sk->kode_sub_skpd ?: $kodeSkpd));
+            $namaSubSkpd = trim((string) ($sk->nama_sub_skpd ?: $namaSkpd));
+
+            if ($kodeSkpd !== '') {
+                $skpdOptionsMap[$kodeSkpd] = [
+                    'kode_skpd' => $kodeSkpd,
+                    'nama_skpd' => $namaSkpd,
+                ];
+            }
+
+            // Ekstrak Bidang Urusan dari nama_bidang_urusan (misal "1.01 URUSAN PEMERINTAHAN BIDANG PENDIDIKAN") atau kode_skpd
+            $rawBidang = trim((string) ($sk->nama_bidang_urusan ?? ''));
+            $kodeBidang = trim((string) ($sk->kode_bidang_urusan ?? ''));
+            if ($kodeBidang === '' && preg_match('/^(\d+\.\d{2})\s+(.+)$/', $rawBidang, $m)) {
+                $kodeBidang = $m[1];
+            }
+            if ($kodeBidang === '' && preg_match('/^(\d+\.\d{2})\./', $kodeSkpd, $m)) {
+                $kodeBidang = $m[1];
+            }
+            if ($kodeBidang === '') {
+                $kodeBidang = '0.00';
+            }
+            $bidangLabel = $rawBidang !== '' ? $rawBidang : $kodeBidang;
+
+            $urusanKode = explode('.', $kodeBidang)[0] ?: '0';
+            $urusanText = $urusanKode . ' ' . ($urusanLabels[$urusanKode] ?? 'URUSAN PEMERINTAHAN');
+
+            // Normalisasi kode Program / Kegiatan / Sub Kegiatan (ganti X.XX dengan kodeBidang)
+            $normCode = function (string $code) use ($kodeBidang) {
+                $c = trim($code);
+                if (str_starts_with(strtoupper($c), 'X.XX')) {
+                    return $kodeBidang . substr($c, 4);
+                }
+                return $c;
+            };
+            $stripPrefix = function (string $name, string $rawCode, string $normedCode) {
+                $t = trim($name);
+                foreach ([$normedCode, $rawCode] as $p) {
+                    if ($p !== '' && str_starts_with($t, $p . ' ')) {
+                        return trim(substr($t, strlen($p)));
+                    }
+                }
+                return $t;
+            };
+
+            $kodeProg = $normCode((string) ($sk->kode_program ?? ''));
+            $namaProg = $stripPrefix((string) ($sk->nama_program ?? ''), (string) ($sk->kode_program ?? ''), $kodeProg);
+
+            $kodeGiat = $normCode((string) ($sk->kode_giat ?? ''));
+            $namaGiat = $stripPrefix((string) ($sk->nama_giat ?? ''), (string) ($sk->kode_giat ?? ''), $kodeGiat);
+
+            $kodeSubGiat = $normCode((string) ($sk->kode_sub_giat ?? ''));
+            $namaSubGiat = $stripPrefix((string) ($sk->nama_sub_giat ?? ''), (string) ($sk->kode_sub_giat ?? ''), $kodeSubGiat);
+
+            if (!isset($tree[$urusanKode])) {
+                $tree[$urusanKode] = ['label' => $urusanText, 'bidangs' => []];
+            }
+            if (!isset($tree[$urusanKode]['bidangs'][$kodeBidang])) {
+                $tree[$urusanKode]['bidangs'][$kodeBidang] = ['label' => $bidangLabel, 'skpds' => []];
+            }
+            if (!isset($tree[$urusanKode]['bidangs'][$kodeBidang]['skpds'][$kodeSkpd])) {
+                $tree[$urusanKode]['bidangs'][$kodeBidang]['skpds'][$kodeSkpd] = [
+                    'kode' => $kodeSkpd,
+                    'label' => trim($kodeSkpd . ' ' . $namaSkpd),
+                    'units' => [],
+                ];
+            }
+            if (!isset($tree[$urusanKode]['bidangs'][$kodeBidang]['skpds'][$kodeSkpd]['units'][$kodeSubSkpd])) {
+                $tree[$urusanKode]['bidangs'][$kodeBidang]['skpds'][$kodeSkpd]['units'][$kodeSubSkpd] = [
+                    'label' => trim($kodeSubSkpd . ' ' . $namaSubSkpd),
+                    'programs' => [],
+                ];
+            }
+
+            $unitRef = &$tree[$urusanKode]['bidangs'][$kodeBidang]['skpds'][$kodeSkpd]['units'][$kodeSubSkpd];
+            if (!isset($unitRef['programs'][$kodeProg])) {
+                $unitRef['programs'][$kodeProg] = [
+                    'label' => trim($kodeProg . ' ' . $namaProg),
+                    'indikators' => [],
+                    'kegiatans' => [],
+                ];
+            }
+            foreach (($capaianBySbl[$sbl] ?? []) as $capTxt) {
+                $unitRef['programs'][$kodeProg]['indikators'][$capTxt] = true;
+            }
+
+            $progRef = &$unitRef['programs'][$kodeProg];
+            if (!isset($progRef['kegiatans'][$kodeGiat])) {
+                $progRef['kegiatans'][$kodeGiat] = [
+                    'label' => trim($kodeGiat . ' ' . $namaGiat),
+                    'indikators' => [],
+                    'sub_kegiatans' => [],
+                ];
+            }
+            foreach (($kegIndikatorBySbl[$sbl] ?? []) as $kegInd) {
+                $progRef['kegiatans'][$kodeGiat]['indikators'][$kegInd] = true;
+            }
+
+            $subInds = $subIndikatorBySbl[$sbl] ?? [];
+            if (empty($subInds) && trim((string) ($sk->indikator ?? '')) !== '') {
+                $subInds = [trim((string) $sk->indikator)];
+            }
+
+            $progRef['kegiatans'][$kodeGiat]['sub_kegiatans'][$kodeSubGiat . '|' . $sbl] = [
+                'kode' => $kodeSubGiat,
+                'label' => trim($kodeSubGiat . ' ' . $namaSubGiat),
+                'indikators' => array_values(array_unique($subInds)),
+                'rka' => $rkaList,
+            ];
+            unset($unitRef, $progRef);
+        }
+
+        if (!empty($tree)) {
+            $rows[] = [
+                'col_a' => 'BELANJA DAERAH',
+                'col_b' => '',
+                'col_c' => null,
+                'col_d' => '',
+                'row_type' => 'major_section',
+                'bold' => true,
+                'skpd_kode' => '',
+            ];
+
+            uksort($tree, fn ($a, $b) => strnatcasecmp($a, $b));
+            foreach ($tree as $urusan) {
+                $bidangs = $urusan['bidangs'];
+                uksort($bidangs, fn ($a, $b) => strnatcasecmp($a, $b));
+                $urusanEmitted = false;
+
+                foreach ($bidangs as $bidang) {
+                    $skpds = $bidang['skpds'];
+                    uksort($skpds, fn ($a, $b) => strnatcasecmp($a, $b));
+                    $bidangEmitted = false;
+
+                    foreach ($skpds as $skpdNode) {
+                        $sKode = $skpdNode['kode'];
+                        if (!$urusanEmitted) {
+                            $rows[] = ['col_a' => 'Urusan Pemerintahan', 'col_b' => $urusan['label'], 'col_c' => null, 'col_d' => '', 'row_type' => 'meta', 'bold' => true, 'skpd_kode' => $sKode];
+                            $urusanEmitted = true;
+                        }
+                        if (!$bidangEmitted) {
+                            $rows[] = ['col_a' => 'Bidang Urusan', 'col_b' => $bidang['label'], 'col_c' => null, 'col_d' => '', 'row_type' => 'meta', 'bold' => true, 'skpd_kode' => $sKode];
+                            $bidangEmitted = true;
+                        }
+                        $rows[] = ['col_a' => 'Organisasi', 'col_b' => $skpdNode['label'], 'col_c' => null, 'col_d' => '', 'row_type' => 'meta', 'bold' => true, 'skpd_kode' => $sKode];
+
+                        $units = $skpdNode['units'];
+                        uksort($units, fn ($a, $b) => strnatcasecmp($a, $b));
+                        foreach ($units as $unitNode) {
+                            $rows[] = ['col_a' => 'Unit Organisasi', 'col_b' => $unitNode['label'], 'col_c' => null, 'col_d' => '', 'row_type' => 'meta', 'bold' => true, 'skpd_kode' => $sKode];
+
+                            $progs = $unitNode['programs'];
+                            uksort($progs, fn ($a, $b) => strnatcasecmp($a, $b));
+                            foreach ($progs as $progNode) {
+                                $rows[] = ['col_a' => 'Program', 'col_b' => $progNode['label'], 'col_c' => null, 'col_d' => '', 'row_type' => 'meta', 'bold' => true, 'skpd_kode' => $sKode];
+                                foreach (array_keys($progNode['indikators']) as $capTxt) {
+                                    $rows[] = ['col_a' => 'Indikator Hasil', 'col_b' => $capTxt, 'col_c' => null, 'col_d' => '', 'row_type' => 'indikator', 'bold' => false, 'skpd_kode' => $sKode];
+                                }
+
+                                $kegs = $progNode['kegiatans'];
+                                uksort($kegs, fn ($a, $b) => strnatcasecmp($a, $b));
+                                foreach ($kegs as $kegNode) {
+                                    $rows[] = ['col_a' => 'Kegiatan', 'col_b' => $kegNode['label'], 'col_c' => null, 'col_d' => '', 'row_type' => 'meta', 'bold' => true, 'skpd_kode' => $sKode];
+                                    foreach (array_keys($kegNode['indikators']) as $kegInd) {
+                                        $rows[] = ['col_a' => 'Indikator Keluaran', 'col_b' => $kegInd, 'col_c' => null, 'col_d' => '', 'row_type' => 'indikator', 'bold' => false, 'skpd_kode' => $sKode];
+                                    }
+
+                                    $subs = $kegNode['sub_kegiatans'];
+                                    uksort($subs, fn ($a, $b) => strnatcasecmp($a, $b));
+                                    foreach ($subs as $subNode) {
+                                        $rows[] = ['col_a' => 'Sub Kegiatan', 'col_b' => $subNode['label'], 'col_c' => null, 'col_d' => '', 'row_type' => 'meta', 'bold' => true, 'skpd_kode' => $sKode];
+                                        foreach ($subNode['indikators'] as $subInd) {
+                                            $rows[] = ['col_a' => 'Indikator Keluaran', 'col_b' => $subInd, 'col_c' => null, 'col_d' => '', 'row_type' => 'indikator', 'bold' => false, 'skpd_kode' => $sKode];
+                                        }
+
+                                        // Bangun hierarki akun belanja (5 -> 5.1 -> ... -> 5.x.xx.xx.xxx.xxxxx)
+                                        $akunNodes = [];
+                                        foreach ($subNode['rka'] as $rka) {
+                                            $kodeAkun = trim((string) ($rka->kode_akun ?? ''));
+                                            $amt = (float) ($rka->total ?? 0);
+                                            if ($kodeAkun === '' || abs($amt) < 0.0001) {
+                                                continue;
+                                            }
+                                            $parts = explode('.', $kodeAkun);
+                                            $leafName = $this->cleanAkunName((string) ($rka->nama_akun ?? ''), $kodeAkun);
+                                            $acc = '';
+                                            $cnt = count($parts);
+                                            foreach ($parts as $idx => $part) {
+                                                $acc = $idx === 0 ? $part : ($acc . '.' . $part);
+                                                $lvl = $idx + 1;
+                                                if (!isset($akunNodes[$acc])) {
+                                                    $akunNodes[$acc] = [
+                                                        'kode' => $acc,
+                                                        'uraian' => $akunNameMap[$acc] ?? ($idx === $cnt - 1 && $leafName !== '' ? $leafName : $acc),
+                                                        'level' => $lvl,
+                                                        'jumlah' => $lvl === $cnt ? $amt : null,
+                                                    ];
+                                                } elseif ($lvl === $cnt) {
+                                                    $akunNodes[$acc]['jumlah'] = ($akunNodes[$acc]['jumlah'] ?? 0) + $amt;
+                                                }
+                                            }
+                                        }
+                                        uksort($akunNodes, fn ($a, $b) => strnatcasecmp($a, $b));
+                                        foreach ($akunNodes as $an) {
+                                            $rows[] = [
+                                                'col_a' => $an['kode'],
+                                                'col_b' => $an['uraian'],
+                                                'col_c' => $an['jumlah'] !== null ? round($an['jumlah'], 2) : null,
+                                                'col_d' => '',
+                                                'row_type' => 'account',
+                                                'bold' => $an['level'] <= 5,
+                                                'skpd_kode' => $sKode,
+                                            ];
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. BAGIAN PEMBIAYAAN DAERAH
+        $pembNodes = $buildFlatAccountRows($pembiayaanRows);
+        if (!empty($pembNodes)) {
+            $rows[] = [
+                'col_a' => 'PEMBIAYAAN DAERAH',
+                'col_b' => '',
+                'col_c' => null,
+                'col_d' => '',
+                'row_type' => 'major_section',
+                'bold' => true,
+                'skpd_kode' => '',
+            ];
+            foreach ($pembNodes as $n) {
+                $rows[] = [
+                    'col_a' => $n['kode'],
+                    'col_b' => $n['uraian'],
+                    'col_c' => $n['level'] === 1 ? null : round($n['jumlah'], 2),
+                    'col_d' => '',
+                    'row_type' => 'account',
+                    'bold' => $n['level'] <= 4,
+                    'skpd_kode' => '',
+                ];
+            }
+        }
+
+        $skpdOptions = array_values($skpdOptionsMap);
+        usort($skpdOptions, fn ($a, $b) => strnatcasecmp($a['kode_skpd'], $b['kode_skpd']));
+
+        $sourceLabel = $postingSession
+            ? "{$postingSession->nama_posting} ({$postingSession->tahap})"
+            : 'Data Aktif Saat Ini (Live)';
+
+        return [
+            'meta' => [
+                'tahun_anggaran' => $tahun,
+                'source' => $source,
+                'source_label' => $sourceLabel,
+                'pemda' => 'KABUPATEN KEDIRI',
+                'kabupaten_kota' => 'Kabupaten Kediri',
+                'jabatan_kepala_daerah' => 'Bupati',
+                'nama_kepala_daerah' => 'H. HANINDHITO HIMAWAN PRAMANA, S.H.',
+            ],
+            'skpd_options' => $skpdOptions,
+            'rows' => $rows,
+        ];
+    }
+
+    /**
+     * Ambil data Lampiran IIIa Kelengkapan Perbup (Hibah Berupa Uang).
+     */
+    public function getKelengkapanPerbupLampiran3a(Request $request)
+    {
+        $tahun = (int) $request->query('tahun_anggaran', date('Y'));
+        $source = trim((string) $request->query('source', 'live'));
+
+        $postingSession = null;
+        if (str_starts_with($source, 'posting:')) {
+            $postingId = (int) substr($source, 8);
+            $postingSession = PostingSession::find($postingId);
+            if (!$postingSession) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'Data posting tidak ditemukan.',
+                ], 404);
+            }
+        }
+
+        $ver = ($source === 'live') ? SystemLogService::getCacheVersion() : 'static';
+        $cacheKey = 'laporan_kelengkapan_perbup_l3a_v1:' . md5("{$ver}|{$tahun}|{$source}");
+        $ttl = ($ver === 'static') ? now()->addHours(12) : now()->addMinutes(30);
+
+        $payload = $this->rememberReportCache($cacheKey, $ttl, function () use ($tahun, $source, $postingSession) {
+            return $this->buildLampiran3aPayload($tahun, $source, $postingSession);
+        });
+
+        return response()->json([
+            'status' => 'success',
+            'data' => $payload,
+        ], 200, [], JSON_INVALID_UTF8_SUBSTITUTE);
+    }
+
+    /**
+     * Streaming export Lampiran IIIa (Excel, Word, CSV, Print/PDF).
+     */
+    public function exportKelengkapanPerbupLampiran3a(Request $request)
+    {
+        $tahun = (int) $request->query('tahun_anggaran', date('Y'));
+        $source = trim((string) $request->query('source', 'live'));
+        $format = strtolower(trim((string) $request->query('format', 'excel')));
+
+        $postingSession = null;
+        if (str_starts_with($source, 'posting:')) {
+            $postingId = (int) substr($source, 8);
+            $postingSession = PostingSession::find($postingId);
+            if (!$postingSession) {
+                abort(404, 'Data posting tidak ditemukan.');
+            }
+        }
+
+        $ver = ($source === 'live') ? SystemLogService::getCacheVersion() : 'static';
+        $cacheKey = 'laporan_kelengkapan_perbup_l3a_v1:' . md5("{$ver}|{$tahun}|{$source}");
+        $ttl = ($ver === 'static') ? now()->addHours(12) : now()->addMinutes(30);
+
+        $payload = $this->rememberReportCache($cacheKey, $ttl, function () use ($tahun, $source, $postingSession) {
+            return $this->buildLampiran3aPayload($tahun, $source, $postingSession);
+        });
+
+        $meta = $payload['meta'];
+        $rows = $payload['rows'];
+        $baseName = "Lampiran IIIa APBD Penjabaran {$tahun}";
+        $esc = fn ($v) => htmlspecialchars((string) ($v ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+
+        if ($format === 'csv') {
+            return response()->streamDownload(function () use ($rows) {
+                $out = fopen('php://output', 'w');
+                fwrite($out, "\xEF\xBB\xBF");
+                fputcsv($out, ['No', 'Nama Penerima', 'Alamat Penerima', 'Jumlah (Rp)']);
+                foreach ($rows as $r) {
+                    $type = $r['row_type'] ?? 'item';
+                    if ($type === 'skpd' || $type === 'sub_kegiatan') {
+                        fputcsv($out, ['', $r['uraian'] ?? '', '', '']);
+                    } elseif ($type === 'subtotal_sub' || $type === 'subtotal_skpd') {
+                        fputcsv($out, [$r['label'] ?? '', '', '', number_format((float) ($r['jumlah'] ?? 0), 2, '.', '')]);
+                    } else {
+                        fputcsv($out, [
+                            $r['no'] ?? '',
+                            $r['nama_penerima'] ?? '',
+                            $r['alamat'] ?? '',
+                            number_format((float) ($r['jumlah'] ?? 0), 2, '.', ''),
+                        ]);
+                    }
+                }
+                fclose($out);
+            }, "{$baseName}.csv", ['Content-Type' => 'text/csv; charset=UTF-8']);
+        }
+
+        if ($format === 'excel') {
+            return response()->streamDownload(function () use ($rows, $meta, $esc) {
+                echo "\xEF\xBB\xBF";
+                echo '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">';
+                echo '<head><meta charset="utf-8" /><style>';
+                echo 'table { border-collapse: collapse; font-family: Arial, Calibri, sans-serif; font-size: 10pt; }';
+                echo '.no-border td { border: none; padding: 2px 4px; }';
+                echo '.title-cell { border: none; text-align: center; font-weight: bold; font-size: 10.5pt; padding: 3px 4px; }';
+                echo 'th, td.txt, td.num, td.ctr { border: 1px solid #000000; padding: 4px 6px; vertical-align: top; }';
+                echo 'th { background: #e2e8f0; color: #000000; font-weight: bold; text-align: center; vertical-align: middle; }';
+                echo '.txt { text-align: left; mso-number-format:"\@"; white-space: normal; }';
+                echo '.ctr { text-align: center; mso-number-format:"\@"; }';
+                echo '.num { text-align: right; mso-number-format:"\#\,\#\#0\.00;\(\#\,\#\#0\.00\)"; white-space: nowrap; }';
+                echo '</style></head><body>';
+                echo '<table><colgroup><col width="65" /><col width="320" /><col width="280" /><col width="160" /></colgroup>';
+                echo '<tr class="no-border"><td></td><td></td><td style="text-align:right;font-weight:bold;">Lampiran IIIa :</td><td>Rancangan Peraturan Kepala Daerah</td></tr>';
+                echo '<tr class="no-border"><td></td><td></td><td></td><td>Nomor : ..............................</td></tr>';
+                echo '<tr class="no-border"><td></td><td></td><td></td><td>Tanggal : ..............................</td></tr>';
+                echo '<tr class="no-border"><td colspan="4"></td></tr>';
+                echo '<tr><td colspan="4" class="title-cell">' . $esc($meta['pemda']) . '</td></tr>';
+                echo '<tr><td colspan="4" class="title-cell">DAFTAR NAMA PENERIMA, ALAMAT DAN BESARAN</td></tr>';
+                echo '<tr><td colspan="4" class="title-cell">ALOKASI HIBAH BERUPA UANG YANG DITERIMA SERTA SKPD PEMBERI HIBAH</td></tr>';
+                echo '<tr><td colspan="4" class="title-cell">TAHUN ANGGARAN ' . $esc($meta['tahun_anggaran']) . '</td></tr>';
+                echo '<tr class="no-border"><td colspan="4" style="font-weight:bold;padding-top:6px;">Hibah Berupa Uang</td></tr>';
+                echo '<thead><tr><th>No</th><th>Nama Penerima</th><th>Alamat Penerima</th><th>Jumlah (Rp)</th></tr></thead><tbody>';
+
+                foreach ($rows as $r) {
+                    $type = $r['row_type'] ?? 'item';
+                    if ($type === 'skpd') {
+                        echo '<tr style="background:#e2e8f0;font-weight:bold;"><td class="txt"></td><td class="txt" colspan="2">' . $esc($r['uraian']) . '</td><td class="num"></td></tr>';
+                    } elseif ($type === 'sub_kegiatan') {
+                        echo '<tr style="background:#f8fafc;font-weight:bold;"><td class="txt"></td><td class="txt" colspan="2">' . $esc($r['uraian']) . '</td><td class="num"></td></tr>';
+                    } elseif ($type === 'subtotal_sub' || $type === 'subtotal_skpd') {
+                        $bg = $type === 'subtotal_skpd' ? '#e2e8f0' : '#f1f5f9';
+                        echo '<tr style="background:' . $bg . ';font-weight:bold;"><td class="txt" colspan="3">' . $esc($r['label']) . '</td><td class="num">' . number_format((float) $r['jumlah'], 2, '.', '') . '</td></tr>';
+                    } else {
+                        echo '<tr><td class="ctr">' . $esc($r['no']) . '</td><td class="txt">' . $esc($r['nama_penerima']) . '</td><td class="txt">' . $esc($r['alamat']) . '</td><td class="num">' . number_format((float) $r['jumlah'], 2, '.', '') . '</td></tr>';
+                    }
+                }
+
+                echo '<tr class="no-border"><td colspan="4"></td></tr>';
+                echo '<tr class="no-border"><td></td><td></td><td colspan="2" style="text-align:center;">' . $esc($meta['kabupaten_kota']) . ', ..............................</td></tr>';
+                echo '<tr class="no-border"><td></td><td></td><td colspan="2" style="text-align:center;">' . $esc($meta['jabatan_kepala_daerah']) . '</td></tr>';
+                echo '<tr class="no-border"><td colspan="4" style="height:36px;"></td></tr>';
+                echo '<tr class="no-border"><td></td><td></td><td colspan="2" style="text-align:center;font-weight:bold;text-decoration:underline;">' . $esc($meta['nama_kepala_daerah']) . '</td></tr>';
+                echo '</tbody></table></body></html>';
+            }, "{$baseName}.xls", ['Content-Type' => 'application/vnd.ms-excel; charset=UTF-8']);
+        }
+
+        $isWord = $format === 'word';
+        $renderHtml = function () use ($rows, $meta, $esc, $isWord) {
+            $wordAttrs = $isWord
+                ? 'xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"'
+                : '';
+            $wordXml = $isWord
+                ? '<!--[if gte mso 9]><xml><w:WordDocument><w:View>Print</w:View><w:Zoom>100</w:Zoom><w:DoNotOptimizeForBrowser/></w:WordDocument></xml><![endif]-->'
+                : '';
+
+            echo '<!DOCTYPE html><html ' . $wordAttrs . '><head><meta charset="utf-8" />';
+            echo '<title>Lampiran IIIa APBD Penjabaran ' . $esc($meta['tahun_anggaran']) . '</title>' . $wordXml;
+            echo '<style>@page { size: A4 portrait; margin: 12mm; } body { font-family: Arial, Calibri, sans-serif; font-size: 8.5pt; color: #0f172a; margin: 0; padding: 6px; }';
+            echo '.meta-top { width: 100%; border-collapse: collapse; margin-bottom: 8px; font-size: 8.5pt; } .meta-top td { border: none; padding: 1.5px 3px; }';
+            echo '.doc-header { text-align: center; font-weight: bold; margin-bottom: 10px; line-height: 1.35; font-size: 9.5pt; }';
+            echo 'table.main { width: 100%; border-collapse: collapse; font-size: 8pt; } table.main thead { display: table-header-group; }';
+            echo 'table.main th, table.main td { border: 1px solid #334155; padding: 3.5px 5px; vertical-align: top; }';
+            echo 'table.main th { background: #e2e8f0; color: #0f172a; font-weight: bold; text-align: center; }';
+            echo '.ttd-wrap { width: 100%; margin-top: 20px; border-collapse: collapse; font-size: 8.5pt; page-break-inside: avoid; } .ttd-wrap td { border: none; text-align: center; padding: 2px 4px; }</style>';
+            echo '</head><body>';
+            echo '<table class="meta-top"><tr><td style="width:52%;"></td><td style="width:15%;font-weight:bold;text-align:right;">Lampiran IIIa :</td><td style="width:33%;">Rancangan Peraturan Kepala Daerah</td></tr>';
+            echo '<tr><td></td><td></td><td>Nomor : ..............................</td></tr><tr><td></td><td></td><td>Tanggal : ..............................</td></tr></table>';
+            echo '<div class="doc-header"><div>' . $esc($meta['pemda']) . '</div><div>DAFTAR NAMA PENERIMA, ALAMAT DAN BESARAN</div><div>ALOKASI HIBAH BERUPA UANG YANG DITERIMA SERTA SKPD PEMBERI HIBAH</div><div>TAHUN ANGGARAN ' . $esc($meta['tahun_anggaran']) . '</div></div>';
+            echo '<div style="font-weight:bold;margin-bottom:4px;font-size:8.5pt;">Hibah Berupa Uang</div>';
+            echo '<table class="main"><colgroup><col style="width:7%;" /><col style="width:41%;" /><col style="width:33%;" /><col style="width:19%;" /></colgroup>';
+            echo '<thead><tr><th>No</th><th>Nama Penerima</th><th>Alamat Penerima</th><th>Jumlah (Rp)</th></tr></thead><tbody>';
+
+            $fmt = fn ($v) => number_format((float) $v, 2, ',', '.');
+            foreach ($rows as $r) {
+                $type = $r['row_type'] ?? 'item';
+                if ($type === 'skpd') {
+                    echo '<tr style="background:#e2e8f0;font-weight:bold;"><td></td><td colspan="2">' . $esc($r['uraian']) . '</td><td></td></tr>';
+                } elseif ($type === 'sub_kegiatan') {
+                    echo '<tr style="background:#f8fafc;font-weight:bold;"><td></td><td colspan="2">' . $esc($r['uraian']) . '</td><td></td></tr>';
+                } elseif ($type === 'subtotal_sub' || $type === 'subtotal_skpd') {
+                    $bg = $type === 'subtotal_skpd' ? '#e2e8f0' : '#f1f5f9';
+                    echo '<tr style="background:' . $bg . ';font-weight:bold;"><td colspan="3">' . $esc($r['label']) . '</td><td style="text-align:right;white-space:nowrap;">' . $esc($fmt($r['jumlah'])) . '</td></tr>';
+                } else {
+                    echo '<tr><td style="text-align:center;">' . $esc($r['no']) . '</td><td>' . $esc($r['nama_penerima']) . '</td><td>' . $esc($r['alamat']) . '</td><td style="text-align:right;white-space:nowrap;">' . $esc($fmt($r['jumlah'])) . '</td></tr>';
+                }
+            }
+
+            echo '</tbody></table>';
+            echo '<table class="ttd-wrap"><tr><td style="width:52%;"></td><td style="width:48%;">' . $esc($meta['kabupaten_kota']) . ', ..............................</td></tr>';
+            echo '<tr><td></td><td>' . $esc($meta['jabatan_kepala_daerah']) . '</td></tr><tr><td colspan="2" style="height:44px;"></td></tr>';
+            echo '<tr><td></td><td style="font-weight:bold;text-decoration:underline;">' . $esc($meta['nama_kepala_daerah']) . '</td></tr></table>';
+            if (!$isWord) {
+                echo '<script>window.addEventListener("load", function(){ setTimeout(function(){ window.print(); }, 300); });</script>';
+            }
+            echo '</body></html>';
+        };
+
+        if ($isWord) {
+            return response()->streamDownload($renderHtml, "{$baseName}.doc", [
+                'Content-Type' => 'application/msword; charset=UTF-8',
+            ]);
+        }
+
+        return response()->stream($renderHtml, 200, [
+            'Content-Type' => 'text/html; charset=UTF-8',
+        ]);
+    }
+
+    protected function buildLampiran3aPayload(int $tahun, string $source, ?PostingSession $postingSession): array
+    {
+        if ($postingSession) {
+            $postingId = $postingSession->id;
+            $subKegRows = DB::table('posting_sub_keg_bl')
+                ->where('posting_id', $postingId)
+                ->select('kode_sbl', 'kode_skpd', 'nama_skpd', 'kode_sub_giat', 'nama_sub_giat')
+                ->get();
+
+            $rkaRows = DB::table('posting_rka')
+                ->where('posting_id', $postingId)
+                ->where('kode_akun', 'like', '5.1.05%')
+                ->where('kode_akun', '!=', '5.1.05.05.003.00002')
+                ->whereRaw("LOWER(COALESCE(nama_akun, '')) NOT LIKE '%hibah barang%'")
+                ->select('id', 'kode_sbl', 'kode_akun', 'nama_akun', 'nama_komponen', 'spek_komponen', 'total_harga')
+                ->orderBy('id')
+                ->get();
+        } else {
+            $subKegRows = DB::table('data_sub_keg_bl')
+                ->where('tahun_anggaran', $tahun)
+                ->where('active', 1)
+                ->select('kode_sbl', 'kode_skpd', 'nama_skpd', 'kode_sub_giat', 'nama_sub_giat')
+                ->get();
+
+            $rkaRows = DB::table('data_rka')
+                ->where('tahun_anggaran', $tahun)
+                ->where('active', 1)
+                ->where('kode_akun', 'like', '5.1.05%')
+                ->where('kode_akun', '!=', '5.1.05.05.003.00002')
+                ->whereRaw("LOWER(COALESCE(nama_akun, '')) NOT LIKE '%hibah barang%'")
+                ->select('id', 'kode_sbl', 'kode_akun', 'nama_akun', 'nama_komponen', 'spek_komponen', 'total_harga')
+                ->orderBy('id')
+                ->get();
+        }
+
+        // Indeks sub kegiatan unik berdasarkan kode_sbl untuk mencegah duplikasi join
+        $subBySbl = [];
+        foreach ($subKegRows as $sk) {
+            $sbl = (string) ($sk->kode_sbl ?? '');
+            if ($sbl !== '' && !isset($subBySbl[$sbl])) {
+                $subBySbl[$sbl] = $sk;
+            }
+        }
+
+        $grouped = [];
+        $grandTotal = 0.0;
+
+        foreach ($rkaRows as $rka) {
+            $amt = (float) ($rka->total_harga ?? 0);
+            if (abs($amt) < 0.0001) {
+                continue;
+            }
+            $sbl = (string) ($rka->kode_sbl ?? '');
+            $sk = $subBySbl[$sbl] ?? null;
+
+            $namaSkpd = trim((string) ($sk->nama_skpd ?? 'SKPD Tidak Diketahui'));
+            $namaSkpdClean = preg_replace('/\x{00A0}/u', ' ', $namaSkpd);
+            $namaSkpdClean = trim(preg_replace('/\s+/', ' ', (string) $namaSkpdClean));
+
+            $rawSubGiat = trim((string) ($sk->nama_sub_giat ?? $sbl));
+            $kodeSubGiat = trim((string) ($sk->kode_sub_giat ?? ''));
+            if ($kodeSubGiat !== '' && str_starts_with($rawSubGiat, $kodeSubGiat . ' ')) {
+                $rawSubGiat = trim(substr($rawSubGiat, strlen($kodeSubGiat)));
+            } else {
+                $rawSubGiat = preg_replace('/^[X0-9]+\.[X0-9]+\.\d{2}\.\d+\.\d{2}\.\d{4}\s+/i', '', $rawSubGiat);
+            }
+
+            $penerima = trim((string) ($rka->nama_komponen ?? ''));
+            $penerima = trim((string) preg_replace('/\s*\[HIBAH\]\s*$/i', '', $penerima));
+            if ($penerima === '') {
+                $penerima = $this->cleanAkunName((string) ($rka->nama_akun ?? ''), (string) ($rka->kode_akun ?? ''));
+            }
+
+            $alamat = trim((string) ($rka->spek_komponen ?? ''));
+
+            if (!isset($grouped[$namaSkpdClean])) {
+                $grouped[$namaSkpdClean] = [
+                    'nama_skpd' => $namaSkpdClean,
+                    'total' => 0.0,
+                    'sub_kegiatans' => [],
+                ];
+            }
+            $grouped[$namaSkpdClean]['total'] += $amt;
+
+            $subKey = $sbl !== '' ? $sbl : $rawSubGiat;
+            if (!isset($grouped[$namaSkpdClean]['sub_kegiatans'][$subKey])) {
+                $grouped[$namaSkpdClean]['sub_kegiatans'][$subKey] = [
+                    'nama_sub_giat' => $rawSubGiat,
+                    'total' => 0.0,
+                    'items' => [],
+                ];
+            }
+            $grouped[$namaSkpdClean]['sub_kegiatans'][$subKey]['total'] += $amt;
+            $grouped[$namaSkpdClean]['sub_kegiatans'][$subKey]['items'][] = [
+                'nama_penerima' => $penerima,
+                'alamat' => $alamat,
+                'jumlah' => round($amt, 2),
+            ];
+            $grandTotal += $amt;
+        }
+
+        uksort($grouped, fn ($a, $b) => strnatcasecmp($a, $b));
+
+        $rows = [];
+        $no = 1;
+        foreach ($grouped as $skpdGroup) {
+            $rows[] = [
+                'row_type' => 'skpd',
+                'uraian' => $skpdGroup['nama_skpd'],
+            ];
+
+            foreach ($skpdGroup['sub_kegiatans'] as $subGroup) {
+                $rows[] = [
+                    'row_type' => 'sub_kegiatan',
+                    'uraian' => $subGroup['nama_sub_giat'],
+                ];
+
+                foreach ($subGroup['items'] as $item) {
+                    $rows[] = [
+                        'row_type' => 'item',
+                        'no' => $no++,
+                        'nama_penerima' => $item['nama_penerima'],
+                        'alamat' => $item['alamat'],
+                        'jumlah' => $item['jumlah'],
+                    ];
+                }
+
+                $rows[] = [
+                    'row_type' => 'subtotal_sub',
+                    'label' => 'JUMLAH HIBAH PADA SUB KEGIATAN',
+                    'jumlah' => round($subGroup['total'], 2),
+                ];
+            }
+
+            $rows[] = [
+                'row_type' => 'subtotal_skpd',
+                'label' => 'JUMLAH HIBAH PADA SKPD ' . $skpdGroup['nama_skpd'],
+                'jumlah' => round($skpdGroup['total'], 2),
+            ];
+        }
+
+        $sourceLabel = $postingSession
+            ? "{$postingSession->nama_posting} ({$postingSession->tahap})"
+            : 'Data Aktif Saat Ini (Live)';
+
+        return [
+            'meta' => [
+                'tahun_anggaran' => $tahun,
+                'source' => $source,
+                'source_label' => $sourceLabel,
+                'pemda' => 'KABUPATEN KEDIRI',
+                'kabupaten_kota' => 'Kabupaten Kediri',
+                'jabatan_kepala_daerah' => 'Bupati',
+                'nama_kepala_daerah' => 'H. HANINDHITO HIMAWAN PRAMANA, S.H.',
+                'total_hibah' => round($grandTotal, 2),
+            ],
+            'rows' => $rows,
+        ];
+    }
 }

@@ -41,6 +41,7 @@ export default function Navbar({
     pendapatan: 'Target & Rincian Rekening Pendapatan Daerah',
     pembiayaan: 'Pembiayaan Daerah (Penerimaan & Pengeluaran)',
     posting: 'Penganggaran: Posting & Unposting Data Anggaran',
+    'laporan-kelengkapan-perbup': 'Laporan: Kelengkapan Perbup',
     'laporan-perbup': 'Laporan: Kelengkapan Perubahan Perbup',
     'komparasi-struktur': 'Olah Data: Komparasi Struktur',
     'master-skpd': 'Pengaturan: Master SKPD & Kepala Unit',
