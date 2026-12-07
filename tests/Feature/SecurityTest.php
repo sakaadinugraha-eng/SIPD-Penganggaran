@@ -134,4 +134,22 @@ class SecurityTest extends TestCase
             ->assertHeader('X-Frame-Options', 'SAMEORIGIN')
             ->assertHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     }
+
+    public function test_sql_export_service_can_save_backup_file(): void
+    {
+        $exporter = app(\App\Services\SqlExportService::class);
+        $tempPath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'sipd-test-backup-' . uniqid() . '.sql';
+
+        try {
+            $saved = $exporter->saveToFile(2026, $tempPath);
+            $this->assertTrue($saved);
+            $this->assertFileExists($tempPath);
+            $content = file_get_contents($tempPath);
+            $this->assertStringContainsString('SIPD-Local Database Export', $content);
+        } finally {
+            if (file_exists($tempPath)) {
+                @unlink($tempPath);
+            }
+        }
+    }
 }

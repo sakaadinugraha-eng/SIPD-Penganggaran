@@ -131,4 +131,32 @@ class SqlExportService
 
         return "'{$escaped}'";
     }
+
+    /**
+     * Simpan dump SQL untuk tahun anggaran tertentu ke file lokal.
+     */
+    public function saveToFile(int $tahunAnggaran, string $filePath): bool
+    {
+        $dir = dirname($filePath);
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0755, true);
+        }
+
+        ob_start();
+        try {
+            $this->streamToOutput($tahunAnggaran);
+            $content = ob_get_clean();
+        } catch (\Throwable $e) {
+            if (ob_get_level() > 0) {
+                ob_end_clean();
+            }
+            throw $e;
+        }
+
+        if ($content === false || $content === '') {
+            return false;
+        }
+
+        return file_put_contents($filePath, $content) !== false;
+    }
 }

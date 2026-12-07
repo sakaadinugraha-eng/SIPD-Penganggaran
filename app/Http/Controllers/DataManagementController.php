@@ -424,7 +424,7 @@ class DataManagementController extends Controller
     /**
      * Kosongkan SEMUA data (Truncate seluruh tabel transaksi & master)
      */
-    public function resetAll(Request $request)
+    public function resetAll(Request $request, SqlExportService $exporter)
     {
         $password = (string) $request->input('password', '');
         $user = \Illuminate\Support\Facades\Auth::user();
@@ -439,6 +439,8 @@ class DataManagementController extends Controller
         $filterTahun = ($tahun && $tahun !== 'all') ? (int) $tahun : null;
 
         try {
+            $backupFiles = $this->createAutoBackupBeforeReset($exporter, $filterTahun);
+
             DB::statement('SET FOREIGN_KEY_CHECKS=0;');
             $models = [
                 SubKegiatanBl::class,
@@ -465,6 +467,10 @@ class DataManagementController extends Controller
                 ? "Seluruh database Tahun Anggaran {$filterTahun} berhasil dikosongkan!"
                 : 'Seluruh database berhasil dikosongkan total (Belanja & RKA, Pendapatan, Pembiayaan, dan Data Master kembali bersih ke nol)!';
 
+            if (!empty($backupFiles)) {
+                $msg .= ' Backup otomatis tersimpan: ' . implode(', ', $backupFiles);
+            }
+
             SystemLogService::logActivity([
                 'category' => 'reset',
                 'title' => 'Pembersihan Seluruh Data',
@@ -476,7 +482,8 @@ class DataManagementController extends Controller
 
             return response()->json([
                 'status' => 'success',
-                'message' => $msg
+                'message' => $msg,
+                'backup_files' => $backupFiles,
             ]);
         } catch (\Exception $e) {
             return response()->json([
@@ -1338,5 +1345,36 @@ class DataManagementController extends Controller
                 'per_page' => $paginator->perPage(),
             ],
         ]);
+    }
+
+    /**
+     * Simpan backup SQL otomatis ke storage/app sebelum hard reset.
+     *
+     * @return array<int, string>
+     */
+    private function createAutoBackupBeforeReset(SqlExportService $exporter, ?int $filterTahun): array
+    {
+        $savedFiles = [];
+        try {
+            $years = $filterTahun
+                ? [$filterTahun]
+                : SubKegiatanBl::query()->distinct()->pluck('tahun_anggaran')->filter()->map(fn ($y) => (int) $y)->values()->all();
+
+            $timestamp = now()->format('Ymd-His');
+            foreach ($years as $year) {
+                if (array_sum($exporter->getExportSummary($year)) === 0) {
+                    continue;
+                }
+                $filename = "auto-backup-before-reset-ta-{$year}-{$timestamp}.sql";
+                $targetPath = storage_path('app' . DIRECTORY_SEPARATOR . $filename);
+                if ($exporter->saveToFile($year, $targetPath)) {
+                    $savedFiles[] = $filename;
+                }
+            }
+        } catch (\Throwable $e) {
+            // Jangan gagalkan proses jika tidak ada data atau gagal tulis backup
+        }
+
+        return $savedFiles;
     }
 }
