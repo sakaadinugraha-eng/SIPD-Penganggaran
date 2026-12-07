@@ -1,33 +1,64 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { createRoot } from 'react-dom/client';
 
 // Global fetch interceptor to automatically support subfolder deployments (e.g. http://10.50.2.10/sipd-local/public/)
 (function() {
   const originalFetch = window.fetch;
   function getBaseUrl() {
+    if (window.__APP_BASE__) {
+      try {
+        const parsed = new URL(window.__APP_BASE__, window.location.origin);
+        return parsed.pathname.replace(/\/+$/, '');
+      } catch {}
+    }
     const path = window.location.pathname;
     const publicIdx = path.indexOf('/public');
     if (publicIdx !== -1) {
       return path.substring(0, publicIdx + 7); // returns e.g. "/sipd-local/public"
     }
-    const segments = path.split('/').filter(Boolean);
-    if (segments.length > 0 && segments[0] !== 'api') {
-      return '/' + segments[0]; // returns e.g. "/sipd-local" (tanpa /public)
-    }
-    if (window.__APP_BASE__ && !window.__APP_BASE__.includes('127.0.0.1:8000')) {
-      return window.__APP_BASE__.replace(/\/+$/, '');
-    }
     return '';
   }
 
-  window.fetch = function(input, init) {
+  function getCookie(name) {
+    const match = document.cookie.match(new RegExp('(?:^|; )' + name.replace(/([$?*|{}()[\]\\/+^])/g, '\\$1') + '=([^;]*)'));
+    return match ? decodeURIComponent(match[1]) : '';
+  }
+
+  window.fetch = async function(input, init) {
     const base = getBaseUrl();
     if (base) {
       if (typeof input === 'string' && input.startsWith('/api')) {
         input = base + input;
       }
     }
-    return originalFetch.call(this, input, init);
+
+    const method = (init?.method || 'GET').toUpperCase();
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+      const headers = new Headers(init?.headers || {});
+      if (!headers.has('X-XSRF-TOKEN') && !headers.has('X-CSRF-TOKEN')) {
+        const xsrf = getCookie('XSRF-TOKEN');
+        if (xsrf) {
+          headers.set('X-XSRF-TOKEN', xsrf);
+        } else {
+          const metaToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
+          if (metaToken) {
+            headers.set('X-CSRF-TOKEN', metaToken);
+          }
+        }
+      }
+      init = { ...init, headers };
+    }
+
+    const res = await originalFetch.call(this, input, init);
+    if (res.status === 401) {
+      try {
+        const data = await res.clone().json();
+        if (data?.session_expired) {
+          window.dispatchEvent(new CustomEvent('sipd:session-expired'));
+        }
+      } catch {}
+    }
+    return res;
   };
 })();
 
@@ -51,6 +82,8 @@ import LaporanKelengkapanPerbup from './pages/LaporanKelengkapanPerbup';
 import LaporanPerbup from './pages/LaporanPerbup';
 import KomparasiStruktur from './pages/KomparasiStruktur';
 import ImportDatabase from './pages/ImportDatabase';
+import SessionTimeoutModal from './components/SessionTimeoutModal';
+import useIdleSession from './hooks/useIdleSession';
 import { Toaster, toast } from 'react-hot-toast';
 
 const VALID_TABS = new Set([
@@ -84,6 +117,8 @@ function getInitialActiveTab() {
 function App() {
   const [user, setUser] = useState(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
+  const [sessionLifetimeSeconds, setSessionLifetimeSeconds] = useState(3600);
+  const [sessionNotice, setSessionNotice] = useState('');
   const [activeTab, setActiveTab] = useState(getInitialActiveTab);
   const [stats, setStats] = useState(null);
   const [statsLoading, setStatsLoading] = useState(true);
@@ -130,6 +165,9 @@ function App() {
       const data = await res.json();
       if (data.authenticated && data.user) {
         setUser(data.user);
+        if (data.session_lifetime_seconds) {
+          setSessionLifetimeSeconds(Number(data.session_lifetime_seconds));
+        }
       } else {
         setUser(null);
       }
@@ -256,11 +294,7 @@ function App() {
     await Promise.all([fetchAvailableYears(), fetchGlobalData(true)]);
   };
 
-  const handleLogout = async () => {
-    if (!window.confirm('Yakin ingin keluar dari dashboard?')) return;
-    try {
-      await fetch('/api/logout', { method: 'POST' });
-    } catch (e) {}
+  const clearClientSessionState = useCallback(() => {
     try {
       localStorage.removeItem('sipd_active_tab');
       sessionStorage.removeItem('sipd_selected_skpd');
@@ -269,6 +303,57 @@ function App() {
     } catch {}
     setActiveTab('dashboard');
     setUser(null);
+  }, []);
+
+  const performLogout = useCallback(async (reason = 'manual', skipServer = false) => {
+    if (!skipServer) {
+      try {
+        await fetch('/api/logout', { method: 'POST' });
+      } catch (e) {}
+    }
+    if (reason === 'expired') {
+      setSessionNotice('Sesi Anda telah berakhir karena tidak ada aktivitas. Silakan masuk kembali.');
+    } else {
+      setSessionNotice('');
+    }
+    clearClientSessionState();
+  }, [clearClientSessionState]);
+
+  const handleIdleTimeout = useCallback(() => {
+    performLogout('expired');
+  }, [performLogout]);
+
+  const handleRemoteLogout = useCallback((reason) => {
+    performLogout(reason, true);
+  }, [performLogout]);
+
+  const {
+    warningOpen,
+    remainingSeconds,
+    extending,
+    extendSession,
+    broadcastLogout,
+  } = useIdleSession({
+    enabled: Boolean(user),
+    timeoutSeconds: sessionLifetimeSeconds,
+    onTimeout: handleIdleTimeout,
+    onRemoteLogout: handleRemoteLogout,
+  });
+
+  useEffect(() => {
+    const onServerExpired = () => {
+      if (!user) return;
+      broadcastLogout('expired');
+      performLogout('expired', true);
+    };
+    window.addEventListener('sipd:session-expired', onServerExpired);
+    return () => window.removeEventListener('sipd:session-expired', onServerExpired);
+  }, [user, broadcastLogout, performLogout]);
+
+  const handleLogout = async () => {
+    if (!window.confirm('Yakin ingin keluar dari dashboard?')) return;
+    broadcastLogout('manual');
+    await performLogout('manual');
   };
 
   const handleSelectSkpdFromList = (skpdSelection) => {
@@ -320,7 +405,16 @@ function App() {
             },
           }}
         />
-        <Login onLoginSuccess={(u) => setUser(u)} />
+        <Login
+          notice={sessionNotice}
+          onLoginSuccess={(u, lifetimeSeconds) => {
+            setSessionNotice('');
+            if (lifetimeSeconds) {
+              setSessionLifetimeSeconds(Number(lifetimeSeconds));
+            }
+            setUser(u);
+          }}
+        />
       </>
     );
   }
@@ -486,6 +580,17 @@ function App() {
 
         <Footer />
       </div>
+
+      <SessionTimeoutModal
+        open={warningOpen}
+        remainingSeconds={remainingSeconds}
+        extending={extending}
+        onExtend={extendSession}
+        onLogoutNow={() => {
+          broadcastLogout('manual');
+          performLogout('manual');
+        }}
+      />
     </div>
   );
 }

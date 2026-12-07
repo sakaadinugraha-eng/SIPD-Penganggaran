@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import toast from 'react-hot-toast';
-import { Lock, User, ShieldAlert, ArrowRight, Database, Server } from 'lucide-react';
+import { Lock, User, ShieldAlert, ArrowRight, Clock } from 'lucide-react';
 
-export default function Login({ onLoginSuccess }) {
+export default function Login({ onLoginSuccess, notice = '' }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -26,7 +26,7 @@ export default function Login({ onLoginSuccess }) {
       const data = await res.json();
       if (res.ok && data.status === 'success') {
         toast.success(`Selamat datang, ${data.user.name || 'User'}!`);
-        onLoginSuccess(data.user);
+        onLoginSuccess(data.user, data.session_lifetime_seconds);
       } else {
         const msg = data.message || 'Login gagal. Periksa kembali username atau password.';
         setError(msg);
@@ -65,6 +65,13 @@ export default function Login({ onLoginSuccess }) {
             <h2 className="text-lg font-bold text-slate-900">Masuk ke Akun</h2>
             <p className="text-xs text-slate-500 mt-0.5">Silakan masukkan kredensial untuk mengakses data anggaran lokal.</p>
           </div>
+
+          {notice && !error && (
+            <div className="mb-5 p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-amber-900 text-xs flex items-center gap-2.5">
+              <Clock className="w-4 h-4 shrink-0 text-amber-700" />
+              <span>{notice}</span>
+            </div>
+          )}
 
           {error && (
             <div className="mb-5 p-3.5 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs flex items-center gap-2.5">

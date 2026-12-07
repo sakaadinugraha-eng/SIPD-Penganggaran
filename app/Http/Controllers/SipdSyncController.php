@@ -24,6 +24,17 @@ class SipdSyncController extends Controller
      */
     public function handle(Request $request)
     {
+        $expectedToken = (string) config('services.sync.token', '');
+        if ($expectedToken !== '') {
+            $providedToken = (string) ($request->header('X-Sync-Token') ?: $request->bearerToken() ?: '');
+            if ($providedToken === '' || !hash_equals($expectedToken, $providedToken)) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'Token sinkronisasi tidak valid atau tidak disertakan.',
+                ], 401);
+            }
+        }
+
         $action = $request->input('action', 'singkron_rka');
 
         if ($action === 'ping' || $action === 'cek_koneksi' || $request->isMethod('get')) {

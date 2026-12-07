@@ -29,11 +29,13 @@ class AuthController extends Controller
             ->first();
 
         if ($user && \Illuminate\Support\Facades\Hash::check($request->input('password'), $user->password)) {
-            Auth::login($user, $request->boolean('remember', true));
+            Auth::login($user, $request->boolean('remember', false));
             $request->session()->regenerate();
+            $request->session()->put('last_activity', time());
             return response()->json([
                 'status' => 'success',
                 'message' => 'Login berhasil',
+                'session_lifetime_seconds' => max(60, (int) config('session.lifetime', 60) * 60),
                 'user' => [
                     'id' => $user->id,
                     'name' => $user->name,
@@ -67,6 +69,7 @@ class AuthController extends Controller
             $user = Auth::user();
             return response()->json([
                 'authenticated' => true,
+                'session_lifetime_seconds' => max(60, (int) config('session.lifetime', 60) * 60),
                 'user' => [
                     'id' => $user->id,
                     'name' => $user->name,
@@ -79,6 +82,25 @@ class AuthController extends Controller
         return response()->json([
             'authenticated' => false,
             'user' => null,
+        ]);
+    }
+
+    public function ping(Request $request)
+    {
+        if (!Auth::check()) {
+            return response()->json([
+                'authenticated' => false,
+                'session_expired' => true,
+                'message' => 'Sesi Anda telah berakhir.',
+            ], 401);
+        }
+
+        $request->session()->put('last_activity', time());
+
+        return response()->json([
+            'status' => 'ok',
+            'authenticated' => true,
+            'session_lifetime_seconds' => max(60, (int) config('session.lifetime', 60) * 60),
         ]);
     }
 }

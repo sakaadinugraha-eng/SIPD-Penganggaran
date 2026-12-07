@@ -4,6 +4,7 @@ use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use App\Http\Middleware\SessionIdleTimeout;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -13,11 +14,13 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->trustProxies(at: '*');
+        $middleware->web(append: [
+            SessionIdleTimeout::class,
+        ]);
         $middleware->validateCsrfTokens(except: [
-            'api/*',
             'api/sync-rka',
             'sync-rka',
-            'wp-admin/admin-ajax.php'
+            'wp-admin/admin-ajax.php',
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
