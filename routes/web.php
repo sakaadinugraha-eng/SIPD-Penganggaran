@@ -77,6 +77,8 @@ Route::prefix('api')->group(function () {
             Route::post('/data/reset-module', [DataManagementController::class, 'resetModule']);
             Route::post('/data/reset-skpd', [DataManagementController::class, 'resetSkpd']);
             Route::get('/data/sql-files', [DataManagementController::class, 'listSqlFiles']);
+            Route::get('/data/sql-files/download', [DataManagementController::class, 'downloadSqlFile']);
+            Route::delete('/data/sql-files', [DataManagementController::class, 'deleteSqlFile']);
             Route::post('/data/import-sql', [DataManagementController::class, 'importSql']);
             Route::get('/data/export-sql/summary', [DataManagementController::class, 'exportSqlSummary']);
             Route::get('/data/export-sql', [DataManagementController::class, 'exportSql']);

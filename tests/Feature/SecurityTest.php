@@ -172,4 +172,32 @@ class SecurityTest extends TestCase
         $viewer->refresh();
         $this->assertTrue(Hash::check('newpass123', $viewer->password));
     }
+
+    public function test_admin_can_download_and_delete_server_sql_files_with_traversal_protection(): void
+    {
+        $admin = $this->createUser('admin', 'admin_sql');
+        $operator = $this->createUser('operator', 'op_sql');
+        $filename = 'test-backup-' . uniqid() . '.sql';
+        $fullPath = storage_path('app' . DIRECTORY_SEPARATOR . $filename);
+
+        file_put_contents($fullPath, "-- test sql\n");
+
+        try {
+            // Non-admin cannot download or delete
+            $this->actingAs($operator)->get('/api/data/sql-files/download?file=' . $filename)->assertStatus(403);
+            $this->actingAs($operator)->deleteJson('/api/data/sql-files?file=' . $filename)->assertStatus(403);
+
+            // Path traversal is rejected
+            $this->actingAs($admin)->get('/api/data/sql-files/download?file=../../.env')->assertStatus(404);
+
+            // Admin can download and delete
+            $this->actingAs($admin)->get('/api/data/sql-files/download?file=' . $filename)->assertStatus(200);
+            $this->actingAs($admin)->deleteJson('/api/data/sql-files?file=' . $filename)->assertStatus(200);
+            $this->assertFileDoesNotExist($fullPath);
+        } finally {
+            if (file_exists($fullPath)) {
+                @unlink($fullPath);
+            }
+        }
+    }
 }

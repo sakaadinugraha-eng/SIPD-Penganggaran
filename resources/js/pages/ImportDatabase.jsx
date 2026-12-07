@@ -12,6 +12,7 @@ import {
   Table2,
   Clock,
   ArrowRight,
+  Trash2,
 } from 'lucide-react';
 
 const TARGET_TABLES = [
@@ -111,6 +112,38 @@ export default function ImportDatabase({ onDataImported, tahunAnggaran = '2026',
   useEffect(() => {
     fetchServerFiles();
   }, []);
+
+  const handleDownloadServerFile = (e, filename) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const base = (typeof window !== 'undefined' && window.__APP_BASE__) ? new URL(window.__APP_BASE__, window.location.origin).pathname.replace(/\/+$/, '') : '';
+    window.open(`${base}/api/data/sql-files/download?file=${encodeURIComponent(filename)}`, '_blank', 'noopener');
+  };
+
+  const handleDeleteServerFile = async (e, filename) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!window.confirm(`Yakin ingin menghapus file backup "${filename}" dari server?`)) return;
+
+    try {
+      const res = await fetch(`/api/data/sql-files?file=${encodeURIComponent(filename)}`, {
+        method: 'DELETE',
+        headers: { Accept: 'application/json' },
+      });
+      const json = await res.json();
+      if (res.ok && json.status === 'success') {
+        toast.success(json.message || `File ${filename} dihapus.`);
+        if (selectedServerFile === filename) {
+          setSelectedServerFile('');
+        }
+        fetchServerFiles();
+      } else {
+        toast.error(json.message || 'Gagal menghapus file SQL.');
+      }
+    } catch {
+      toast.error('Gagal menghubungi server.');
+    }
+  };
 
   useEffect(() => {
     setTargetTahun(String(tahunAnggaran));
@@ -516,9 +549,29 @@ export default function ImportDatabase({ onDataImported, tahunAnggaran = '2026',
                             <div className="text-[11px] text-slate-500">Diubah: {file.modified_at}</div>
                           </div>
                         </div>
-                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 shrink-0 ml-2">
-                          {file.size_mb} MB
-                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0 ml-2">
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700">
+                            {file.size_mb} MB
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => handleDownloadServerFile(e, file.name)}
+                            title={`Download ${file.name}`}
+                            aria-label={`Download ${file.name}`}
+                            className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-indigo-50 text-slate-600 hover:text-indigo-700 transition cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => handleDeleteServerFile(e, file.name)}
+                            title={`Hapus ${file.name}`}
+                            aria-label={`Hapus ${file.name}`}
+                            className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 text-slate-500 hover:text-rose-700 transition cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
                       </label>
                     );
                   })}

@@ -1377,4 +1377,77 @@ class DataManagementController extends Controller
 
         return $savedFiles;
     }
+
+    private function resolveServerSqlPath(string $filename): ?string
+    {
+        $cleanName = basename($filename);
+        if ($cleanName === '' || !str_ends_with(strtolower($cleanName), '.sql')) {
+            return null;
+        }
+
+        $baseDir = realpath(storage_path('app'));
+        if (!$baseDir) {
+            return null;
+        }
+
+        $target = realpath($baseDir . DIRECTORY_SEPARATOR . $cleanName);
+        if (!$target || !is_file($target)) {
+            return null;
+        }
+
+        if (!str_starts_with($target, $baseDir . DIRECTORY_SEPARATOR)) {
+            return null;
+        }
+
+        return $target;
+    }
+
+    public function downloadSqlFile(Request $request)
+    {
+        $filename = (string) $request->query('file', '');
+        $path = $this->resolveServerSqlPath($filename);
+        if (!$path) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'File SQL tidak ditemukan atau tidak valid.',
+            ], 404);
+        }
+
+        return response()->download($path, basename($path), [
+            'Content-Type' => 'application/sql; charset=UTF-8',
+        ]);
+    }
+
+    public function deleteSqlFile(Request $request)
+    {
+        $filename = (string) ($request->query('file') ?: $request->input('file', ''));
+        $path = $this->resolveServerSqlPath($filename);
+        if (!$path) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'File SQL tidak ditemukan atau tidak valid.',
+            ], 404);
+        }
+
+        $deletedName = basename($path);
+        if (!@unlink($path)) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Gagal menghapus file SQL.',
+            ], 500);
+        }
+
+        SystemLogService::logActivity([
+            'category' => 'data',
+            'title' => 'Hapus File Backup SQL',
+            'description' => "Menghapus file {$deletedName} dari storage/app",
+            'status' => 'warning',
+            'actor' => auth()->user()?->username ?? auth()->user()?->name ?? 'Admin',
+        ]);
+
+        return response()->json([
+            'status' => 'success',
+            'message' => "File {$deletedName} berhasil dihapus.",
+        ]);
+    }
 }
