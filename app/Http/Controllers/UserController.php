@@ -11,7 +11,7 @@ class UserController extends Controller
 {
     public function index()
     {
-        $users = User::select('id', 'name', 'username', 'email', 'created_at')
+        $users = User::select('id', 'name', 'username', 'email', 'role', 'created_at')
             ->orderBy('id', 'asc')
             ->get();
 
@@ -27,19 +27,22 @@ class UserController extends Controller
             'username' => 'required|string|max:50|unique:users,username',
             'name' => 'required|string|max:100',
             'email' => 'nullable|string|max:150',
-            'password' => 'required|string|min:4',
+            'role' => 'nullable|in:admin,operator,viewer',
+            'password' => 'required|string|min:8',
         ], [
             'username.required' => 'Username wajib diisi.',
             'username.unique' => 'Username tersebut sudah digunakan oleh user lain.',
             'name.required' => 'Nama lengkap wajib diisi.',
+            'role.in' => 'Role pengguna tidak valid.',
             'password.required' => 'Password wajib diisi.',
-            'password.min' => 'Password minimal 4 karakter.',
+            'password.min' => 'Password minimal 8 karakter.',
         ]);
 
         $user = User::create([
             'username' => trim($validated['username']),
             'name' => trim($validated['name']),
             'email' => !empty($validated['email']) ? trim($validated['email']) : trim($validated['username']) . '@sipd.local',
+            'role' => $validated['role'] ?? 'operator',
             'password' => Hash::make($validated['password']),
         ]);
 
@@ -51,6 +54,7 @@ class UserController extends Controller
                 'username' => $user->username,
                 'name' => $user->name,
                 'email' => $user->email,
+                'role' => $user->role,
                 'created_at' => $user->created_at,
             ],
         ], 201);
@@ -64,16 +68,27 @@ class UserController extends Controller
             'username' => 'required|string|max:50|unique:users,username,' . $id,
             'name' => 'required|string|max:100',
             'email' => 'nullable|string|max:150',
-            'password' => 'nullable|string|min:4',
+            'role' => 'nullable|in:admin,operator,viewer',
+            'password' => 'nullable|string|min:8',
         ], [
             'username.required' => 'Username wajib diisi.',
             'username.unique' => 'Username sudah digunakan oleh user lain.',
             'name.required' => 'Nama lengkap wajib diisi.',
-            'password.min' => 'Password baru minimal 4 karakter.',
+            'role.in' => 'Role pengguna tidak valid.',
+            'password.min' => 'Password baru minimal 8 karakter.',
         ]);
+
+        $nextRole = $validated['role'] ?? ($user->role ?? 'admin');
+        if (($user->role ?? 'admin') === 'admin' && $nextRole !== 'admin' && User::where('role', 'admin')->count() <= 1) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Tidak dapat menurunkan role admin terakhir.',
+            ], 422);
+        }
 
         $user->username = trim($validated['username']);
         $user->name = trim($validated['name']);
+        $user->role = $nextRole;
         if (!empty($validated['email'])) {
             $user->email = trim($validated['email']);
         }
@@ -92,6 +107,7 @@ class UserController extends Controller
                 'username' => $user->username,
                 'name' => $user->name,
                 'email' => $user->email,
+                'role' => $user->role,
                 'created_at' => $user->created_at,
             ],
         ]);

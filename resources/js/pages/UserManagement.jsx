@@ -11,6 +11,7 @@ export default function UserManagement({ currentUser }) {
 
   const [formUsername, setFormUsername] = useState('');
   const [formName, setFormName] = useState('');
+  const [formRole, setFormRole] = useState('operator');
   const [formPassword, setFormPassword] = useState('');
   const [formError, setFormError] = useState('');
   const [formSubmitting, setFormSubmitting] = useState(false);
@@ -40,6 +41,7 @@ export default function UserManagement({ currentUser }) {
     setSelectedUser(null);
     setFormUsername('');
     setFormName('');
+    setFormRole('operator');
     setFormPassword('');
     setFormError('');
     setModalOpen(true);
@@ -50,6 +52,7 @@ export default function UserManagement({ currentUser }) {
     setSelectedUser(u);
     setFormUsername(u.username || u.name);
     setFormName(u.name);
+    setFormRole(u.role || 'admin');
     setFormPassword('');
     setFormError('');
     setModalOpen(true);
@@ -73,6 +76,7 @@ export default function UserManagement({ currentUser }) {
       const payload = {
         username: formUsername,
         name: formName,
+        role: formRole,
       };
       if (modalMode === 'add' || formPassword) {
         payload.password = formPassword;
@@ -184,6 +188,7 @@ export default function UserManagement({ currentUser }) {
                 <th className="py-3 px-4 w-12 text-center">No</th>
                 <th className="py-3 px-6">Username Login</th>
                 <th className="py-3 px-6">Nama Lengkap</th>
+                <th className="py-3 px-6">Role</th>
                 <th className="py-3 px-6">Waktu Dibuat</th>
                 <th className="py-3 px-6 text-center w-36">Aksi</th>
               </tr>
@@ -191,20 +196,27 @@ export default function UserManagement({ currentUser }) {
             <tbody className="divide-y divide-slate-100">
               {loading ? (
                 <tr>
-                  <td colSpan="5" className="py-12 text-center text-slate-500">
+                  <td colSpan="6" className="py-12 text-center text-slate-500">
                     <div className="inline-block w-6 h-6 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin mb-2" />
                     <div>Memuat daftar pengguna...</div>
                   </td>
                 </tr>
               ) : users.length === 0 ? (
                 <tr>
-                  <td colSpan="5" className="py-12 text-center text-slate-500">
+                  <td colSpan="6" className="py-12 text-center text-slate-500">
                     Belum ada data pengguna.
                   </td>
                 </tr>
               ) : (
                 users.map((u, idx) => {
                   const isCurrent = currentUser && currentUser.id === u.id;
+                  const role = u.role || 'admin';
+                  const roleBadge =
+                    role === 'admin'
+                      ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                      : role === 'operator'
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : 'bg-slate-100 text-slate-700 border-slate-200';
                   return (
                     <tr key={u.id} className="hover:bg-slate-50/70 transition">
                       <td className="py-3.5 px-4 text-center text-slate-400 font-mono">
@@ -224,6 +236,11 @@ export default function UserManagement({ currentUser }) {
                       </td>
                       <td className="py-3.5 px-6 text-slate-800 font-medium">
                         {u.name}
+                      </td>
+                      <td className="py-3.5 px-6">
+                        <span className={`inline-flex items-center px-2.5 py-0.5 rounded-md border text-[11px] font-semibold uppercase tracking-wide ${roleBadge}`}>
+                          {role}
+                        </span>
                       </td>
                       <td className="py-3.5 px-6 text-slate-500">
                         {new Date(u.created_at).toLocaleDateString('id-ID', {
@@ -329,14 +346,30 @@ export default function UserManagement({ currentUser }) {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Role Akses
+                </label>
+                <select
+                  value={formRole}
+                  onChange={(e) => setFormRole(e.target.value)}
+                  className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-xs text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 transition"
+                >
+                  <option value="admin">Admin (Akses penuh termasuk kelola user &amp; pembersihan data)</option>
+                  <option value="operator">Operator (Kelola data operasional &amp; posting)</option>
+                  <option value="viewer">Viewer (Hanya lihat data &amp; laporan)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
                   {modalMode === 'add' ? 'Password' : 'Password Baru (Kosongkan jika tidak ingin diubah)'}
                 </label>
                 <input
                   type="password"
                   required={modalMode === 'add'}
+                  minLength={modalMode === 'add' ? 8 : undefined}
                   value={formPassword}
                   onChange={(e) => setFormPassword(e.target.value)}
-                  placeholder="Minimal 4 karakter"
+                  placeholder="Minimal 8 karakter"
                   className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition"
                 />
               </div>

@@ -276,6 +276,12 @@ function App() {
   }, [selectedSkpdFilter, selectedSubUnitFilter]);
 
   useEffect(() => {
+    if (user && (user.role || 'admin') !== 'admin' && ['users', 'kosongkan', 'import-db'].includes(activeTab)) {
+      setActiveTab('dashboard');
+    }
+  }, [user, activeTab]);
+
+  useEffect(() => {
     if (user) {
       fetchAvailableYears();
     }

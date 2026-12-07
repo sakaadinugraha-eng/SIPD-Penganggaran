@@ -106,11 +106,14 @@ export default function Sidebar({
     { id: 'sumber-dana', label: 'Sumber Dana', icon: Coins },
   ];
 
-  const settingsSubItems = [
-    { id: 'import-db', label: 'Import & Export DB', icon: Upload },
-    { id: 'users', label: 'Atur Users', icon: Users },
-    { id: 'kosongkan', label: 'Pembersihan Data', icon: Trash2, danger: true },
-  ];
+  const isAdmin = (user?.role || 'admin') === 'admin';
+  const settingsSubItems = isAdmin
+    ? [
+        { id: 'import-db', label: 'Import & Export DB', icon: Upload },
+        { id: 'users', label: 'Atur Users', icon: Users },
+        { id: 'kosongkan', label: 'Pembersihan Data', icon: Trash2, danger: true },
+      ]
+    : [];
 
   const isDataMasterActive = dataMasterTabIds.includes(activeTab);
 

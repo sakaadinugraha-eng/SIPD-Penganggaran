@@ -21,7 +21,7 @@ Route::prefix('api')->group(function () {
     Route::post('/session/ping', [AuthController::class, 'ping']);
 
     Route::middleware('auth')->group(function () {
-        // Data Management API
+        // Data Management API (Read-only untuk semua role yang login)
         Route::get('/data/tahun-anggaran', [DataManagementController::class, 'getAvailableYears']);
         Route::get('/data/stats', [DataManagementController::class, 'getStats']);
         Route::get('/data/skpd-list', [DataManagementController::class, 'getSkpdList']);
@@ -32,26 +32,14 @@ Route::prefix('api')->group(function () {
         Route::get('/data/master-akun', [DataManagementController::class, 'getMasterAkun']);
         Route::get('/data/sumber-dana', [DataManagementController::class, 'getSumberDana']);
         Route::get('/data/master-skpd', [DataManagementController::class, 'getMasterSkpd']);
-        Route::put('/data/master-skpd/{id}', [DataManagementController::class, 'updateMasterSkpd']);
         Route::get('/data/pendapatan', [DataManagementController::class, 'getPendapatan']);
         Route::get('/data/pendapatan/skpd', [DataManagementController::class, 'getPendapatanSkpdList']);
         Route::get('/data/pembiayaan', [DataManagementController::class, 'getPembiayaan']);
         Route::get('/data/pembiayaan/skpd', [DataManagementController::class, 'getPembiayaanSkpdList']);
-        Route::post('/data/reset-all', [DataManagementController::class, 'resetAll']);
-        Route::post('/data/reset-module', [DataManagementController::class, 'resetModule']);
-        Route::post('/data/reset-skpd', [DataManagementController::class, 'resetSkpd']);
-        Route::get('/data/sql-files', [DataManagementController::class, 'listSqlFiles']);
-        Route::post('/data/import-sql', [DataManagementController::class, 'importSql']);
-        Route::get('/data/export-sql/summary', [DataManagementController::class, 'exportSqlSummary']);
-        Route::get('/data/export-sql', [DataManagementController::class, 'exportSql']);
 
-        // Posting & Unposting Data API
+        // Posting & Laporan Read API
         Route::get('/posting', [PostingController::class, 'index']);
-        Route::post('/posting', [PostingController::class, 'store']);
-        Route::post('/posting/reorder', [PostingController::class, 'reorder']);
         Route::get('/posting/tahapan', [PostingController::class, 'getTahapan']);
-        Route::post('/posting/tahapan', [PostingController::class, 'storeTahapan']);
-        Route::delete('/posting/tahapan/{id}', [PostingController::class, 'deleteTahapan']);
         Route::get('/posting/{id}', [PostingController::class, 'show']);
         Route::get('/posting/{id}/skpd-list', [PostingController::class, 'getPostingSkpdList']);
         Route::get('/posting/{id}/sub-kegiatan', [PostingController::class, 'getPostingSubKegiatan']);
@@ -59,11 +47,7 @@ Route::prefix('api')->group(function () {
         Route::get('/posting/{id}/rka-print/{subId}', [PostingController::class, 'getPostingRkaPrintData']);
         Route::get('/posting/{id}/pendapatan', [PostingController::class, 'getPostingPendapatan']);
         Route::get('/posting/{id}/pembiayaan', [PostingController::class, 'getPostingPembiayaan']);
-        Route::post('/posting/{id}/overwrite', [PostingController::class, 'overwrite']);
-        Route::post('/posting/{id}/unposting', [PostingController::class, 'unposting']);
-        Route::delete('/posting/{id}', [PostingController::class, 'destroy']);
 
-        // Laporan API
         Route::get('/laporan/perbup/options', [LaporanController::class, 'getPerbupOptions']);
         Route::get('/laporan/perbup/summary', [LaporanController::class, 'getPerbupSummary']);
         Route::get('/laporan/perbup/tree', [LaporanController::class, 'getPerbupTree']);
@@ -74,11 +58,33 @@ Route::prefix('api')->group(function () {
         Route::get('/laporan/kelengkapan-perbup/lampiran-3a/export', [LaporanController::class, 'exportKelengkapanPerbupLampiran3a']);
         Route::get('/laporan/komparasi-struktur', [LaporanController::class, 'getKomparasiStruktur']);
 
-        // User Management API
-        Route::get('/users', [UserController::class, 'index']);
-        Route::post('/users', [UserController::class, 'store']);
-        Route::put('/users/{id}', [UserController::class, 'update']);
-        Route::delete('/users/{id}', [UserController::class, 'destroy']);
+        // Operator & Admin (Perubahan data operasional & posting)
+        Route::middleware('role:admin,operator')->group(function () {
+            Route::put('/data/master-skpd/{id}', [DataManagementController::class, 'updateMasterSkpd']);
+            Route::post('/posting', [PostingController::class, 'store']);
+            Route::post('/posting/reorder', [PostingController::class, 'reorder']);
+            Route::post('/posting/tahapan', [PostingController::class, 'storeTahapan']);
+            Route::delete('/posting/tahapan/{id}', [PostingController::class, 'deleteTahapan']);
+            Route::post('/posting/{id}/overwrite', [PostingController::class, 'overwrite']);
+            Route::post('/posting/{id}/unposting', [PostingController::class, 'unposting']);
+            Route::delete('/posting/{id}', [PostingController::class, 'destroy']);
+        });
+
+        // Khusus Admin (User Management, Pembersihan Data, Import/Export SQL)
+        Route::middleware('role:admin')->group(function () {
+            Route::post('/data/reset-all', [DataManagementController::class, 'resetAll']);
+            Route::post('/data/reset-module', [DataManagementController::class, 'resetModule']);
+            Route::post('/data/reset-skpd', [DataManagementController::class, 'resetSkpd']);
+            Route::get('/data/sql-files', [DataManagementController::class, 'listSqlFiles']);
+            Route::post('/data/import-sql', [DataManagementController::class, 'importSql']);
+            Route::get('/data/export-sql/summary', [DataManagementController::class, 'exportSqlSummary']);
+            Route::get('/data/export-sql', [DataManagementController::class, 'exportSql']);
+
+            Route::get('/users', [UserController::class, 'index']);
+            Route::post('/users', [UserController::class, 'store']);
+            Route::put('/users/{id}', [UserController::class, 'update']);
+            Route::delete('/users/{id}', [UserController::class, 'destroy']);
+        });
     });
 });
 
