@@ -316,16 +316,18 @@ export default function PostingExplorer({ session, onBack, onUnposting }) {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => onUnposting(session)}
-              className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer shadow-xs"
-              title="Pulihkan dan gantikan data aktif dengan postingan ini"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Unposting ke Data Aktif</span>
-            </button>
-          </div>
+          {onUnposting && (
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => onUnposting(session)}
+                className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer shadow-xs"
+                title="Pulihkan dan gantikan data aktif dengan postingan ini"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Unposting ke Data Aktif</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Ringkasan Angka Posting */}

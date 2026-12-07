@@ -12,7 +12,8 @@ import {
   Save,
 } from 'lucide-react';
 
-export default function MasterSkpd({ tahunAnggaran = '2026' }) {
+export default function MasterSkpd({ tahunAnggaran = '2026', currentUser = null }) {
+  const canEdit = (currentUser?.role || 'admin') !== 'viewer';
   const [data, setData] = useState([]);
   const [meta, setMeta] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -267,14 +268,18 @@ export default function MasterSkpd({ tahunAnggaran = '2026' }) {
                         )}
                       </td>
                       <td className="py-3 px-4 text-right">
-                        <button
-                          type="button"
-                          onClick={() => openEditModal(row)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-semibold transition cursor-pointer"
-                        >
-                          <Pencil className="w-3 h-3" />
-                          <span>Edit</span>
-                        </button>
+                        {canEdit ? (
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(row)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-semibold transition cursor-pointer"
+                          >
+                            <Pencil className="w-3 h-3" />
+                            <span>Edit</span>
+                          </button>
+                        ) : (
+                          <span className="text-[11px] text-slate-400">Read-only</span>
+                        )}
                       </td>
                     </tr>
                   );

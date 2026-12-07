@@ -34,7 +34,8 @@ import {
   ArrowDown
 } from 'lucide-react';
 
-export default function PostingData({ tahunAnggaran = '2026' }) {
+export default function PostingData({ tahunAnggaran = '2026', currentUser = null }) {
+  const canEdit = (currentUser?.role || 'admin') !== 'viewer';
   const [sessions, setSessions] = useState([]);
   const [activeStats, setActiveStats] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -435,7 +436,7 @@ export default function PostingData({ tahunAnggaran = '2026' }) {
             setExploringSession(null);
             fetchData();
           }}
-          onUnposting={(s) => setConfirmAction({ type: 'unposting', session: s })}
+          onUnposting={canEdit ? (s) => setConfirmAction({ type: 'unposting', session: s }) : null}
         />
       </>
     );
@@ -546,14 +547,16 @@ export default function PostingData({ tahunAnggaran = '2026' }) {
             </button>
           )}
 
-          <button
-            onClick={() => setShowTahapanModal(true)}
-            className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer shadow-xs"
-            title="Kelola & Tambah Tahapan Anggaran"
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-600" />
-            <span>Atur Tahapan</span>
-          </button>
+          {canEdit && (
+            <button
+              onClick={() => setShowTahapanModal(true)}
+              className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer shadow-xs"
+              title="Kelola & Tambah Tahapan Anggaran"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-600" />
+              <span>Atur Tahapan</span>
+            </button>
+          )}
 
           <button
             onClick={fetchData}
@@ -565,13 +568,15 @@ export default function PostingData({ tahunAnggaran = '2026' }) {
             <span>Refresh</span>
           </button>
 
-          <button
-            onClick={() => setShowCreateModal(true)}
-            className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-2 transition cursor-pointer shadow-xs"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Posting Data Aktif Baru</span>
-          </button>
+          {canEdit && (
+            <button
+              onClick={() => setShowCreateModal(true)}
+              className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-2 transition cursor-pointer shadow-xs"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Posting Data Aktif Baru</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -724,7 +729,7 @@ export default function PostingData({ tahunAnggaran = '2026' }) {
                 ? `Anda belum memiliki arsip postingan anggaran untuk TA ${tahunAnggaran}. Klik tombol di bawah untuk membekukan data aktif saat ini.`
                 : 'Coba ubah kata kunci pencarian atau filter tahapan.'}
             </p>
-            {sessions.length === 0 && (
+            {canEdit && sessions.length === 0 && (
               <button
                 onClick={() => setShowCreateModal(true)}
                 className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-2 transition cursor-pointer shadow-xs"
@@ -899,31 +904,35 @@ export default function PostingData({ tahunAnggaran = '2026' }) {
                         <span>Lihat Data Lengkap</span>
                       </button>
 
-                      <button
-                        onClick={() => setConfirmAction({ type: 'overwrite', session: s })}
-                        className="px-3 py-1.5 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
-                        title="Tindih postingan ini dengan Data Aktif saat ini"
-                      >
-                        <RefreshCw className="w-3.5 h-3.5 text-amber-600" />
-                        <span>Tindih</span>
-                      </button>
+                      {canEdit && (
+                        <>
+                          <button
+                            onClick={() => setConfirmAction({ type: 'overwrite', session: s })}
+                            className="px-3 py-1.5 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
+                            title="Tindih postingan ini dengan Data Aktif saat ini"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5 text-amber-600" />
+                            <span>Tindih</span>
+                          </button>
 
-                      <button
-                        onClick={() => setConfirmAction({ type: 'unposting', session: s })}
-                        className="px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
-                        title="Gantikan Data Aktif dengan data dari posting ini"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5 text-indigo-600" />
-                        <span>Unposting</span>
-                      </button>
+                          <button
+                            onClick={() => setConfirmAction({ type: 'unposting', session: s })}
+                            className="px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
+                            title="Gantikan Data Aktif dengan data dari posting ini"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5 text-indigo-600" />
+                            <span>Unposting</span>
+                          </button>
 
-                      <button
-                        onClick={() => setConfirmAction({ type: 'delete', session: s })}
-                        className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-600 transition cursor-pointer"
-                        title="Hapus Sesi Posting"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                          <button
+                            onClick={() => setConfirmAction({ type: 'delete', session: s })}
+                            className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-600 transition cursor-pointer"
+                            title="Hapus Sesi Posting"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1007,16 +1016,18 @@ export default function PostingData({ tahunAnggaran = '2026' }) {
               >
                 Tutup
               </button>
-              <button
-                onClick={() => {
-                  setShowActiveStatsModal(false);
-                  setShowCreateModal(true);
-                }}
-                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer shadow-xs"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Posting Data Ini</span>
-              </button>
+              {canEdit && (
+                <button
+                  onClick={() => {
+                    setShowActiveStatsModal(false);
+                    setShowCreateModal(true);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer shadow-xs"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Posting Data Ini</span>
+                </button>
+              )}
             </div>
           </div>
         </div>

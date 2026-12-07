@@ -543,7 +543,7 @@ function App() {
               )}
 
               {activeTab === 'posting' && (
-                <PostingData tahunAnggaran={tahunAnggaran} />
+                <PostingData tahunAnggaran={tahunAnggaran} currentUser={user} />
               )}
 
               {activeTab === 'laporan-kelengkapan-perbup' && (
@@ -559,7 +559,7 @@ function App() {
               )}
 
               {activeTab === 'master-skpd' && (
-                <MasterSkpd tahunAnggaran={tahunAnggaran} />
+                <MasterSkpd tahunAnggaran={tahunAnggaran} currentUser={user} />
               )}
 
               {activeTab === 'master-akun' && (
