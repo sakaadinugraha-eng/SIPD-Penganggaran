@@ -152,4 +152,24 @@ class SecurityTest extends TestCase
             }
         }
     }
+
+    public function test_authenticated_user_can_change_own_password(): void
+    {
+        $viewer = $this->createUser('viewer', 'viewer_pw');
+
+        $this->actingAs($viewer)->postJson('/api/change-password', [
+            'current_password' => 'wrong-pass',
+            'new_password' => 'newpass123',
+            'new_password_confirmation' => 'newpass123',
+        ])->assertStatus(422);
+
+        $this->actingAs($viewer)->postJson('/api/change-password', [
+            'current_password' => '12345678',
+            'new_password' => 'newpass123',
+            'new_password_confirmation' => 'newpass123',
+        ])->assertStatus(200)->assertJsonPath('status', 'success');
+
+        $viewer->refresh();
+        $this->assertTrue(Hash::check('newpass123', $viewer->password));
+    }
 }

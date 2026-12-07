@@ -26,6 +26,7 @@ import {
   GitBranch,
   Layers,
   History,
+  KeyRound,
   X
 } from 'lucide-react';
 
@@ -46,6 +47,7 @@ export default function Sidebar({
   setActiveTab,
   user,
   onLogout,
+  onOpenChangePassword,
   collapsed,
   setCollapsed,
   mobileOpen = false,
@@ -741,17 +743,33 @@ export default function Sidebar({
                 </div>
               </div>
             )}
-            <div className="relative group/tip">
-              <button
-                type="button"
-                onClick={onLogout}
-                aria-label="Keluar dari Akun"
-                title="Keluar dari Akun"
-                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-slate-500 hover:text-rose-700 hover:bg-rose-50 transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
-              >
-                <LogOut className="w-4 h-4" aria-hidden="true" />
-              </button>
-              <CollapsedTooltip label="Keluar dari Akun" show={isCollapsedDesktop} />
+            <div className={`flex items-center ${isCollapsedDesktop ? 'flex-col gap-1' : 'gap-1'}`}>
+              {onOpenChangePassword && (
+                <div className="relative group/tip">
+                  <button
+                    type="button"
+                    onClick={onOpenChangePassword}
+                    aria-label="Ubah Password"
+                    title="Ubah Password"
+                    className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-slate-500 hover:text-indigo-700 hover:bg-indigo-50 transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                  >
+                    <KeyRound className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                  <CollapsedTooltip label="Ubah Password" show={isCollapsedDesktop} />
+                </div>
+              )}
+              <div className="relative group/tip">
+                <button
+                  type="button"
+                  onClick={onLogout}
+                  aria-label="Keluar dari Akun"
+                  title="Keluar dari Akun"
+                  className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-slate-500 hover:text-rose-700 hover:bg-rose-50 transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+                >
+                  <LogOut className="w-4 h-4" aria-hidden="true" />
+                </button>
+                <CollapsedTooltip label="Keluar dari Akun" show={isCollapsedDesktop} />
+              </div>
             </div>
           </div>
         </div>

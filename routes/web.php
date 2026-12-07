@@ -21,6 +21,7 @@ Route::prefix('api')->group(function () {
     Route::post('/session/ping', [AuthController::class, 'ping']);
 
     Route::middleware('auth')->group(function () {
+        Route::post('/change-password', [AuthController::class, 'changePassword']);
         // Data Management API (Read-only untuk semua role yang login)
         Route::get('/data/tahun-anggaran', [DataManagementController::class, 'getAvailableYears']);
         Route::get('/data/stats', [DataManagementController::class, 'getStats']);

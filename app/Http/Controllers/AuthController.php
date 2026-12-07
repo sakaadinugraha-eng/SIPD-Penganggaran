@@ -124,4 +124,48 @@ class AuthController extends Controller
             'session_lifetime_seconds' => max(60, (int) config('session.lifetime', 60) * 60),
         ]);
     }
+
+    public function changePassword(Request $request)
+    {
+        $user = Auth::user();
+        if (!$user) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Sesi tidak valid.',
+            ], 401);
+        }
+
+        $validated = $request->validate([
+            'current_password' => 'required|string',
+            'new_password' => 'required|string|min:8|confirmed',
+        ], [
+            'current_password.required' => 'Password saat ini wajib diisi.',
+            'new_password.required' => 'Password baru wajib diisi.',
+            'new_password.min' => 'Password baru minimal 8 karakter.',
+            'new_password.confirmed' => 'Konfirmasi password baru tidak cocok.',
+        ]);
+
+        if (!\Illuminate\Support\Facades\Hash::check($validated['current_password'], $user->password)) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Password saat ini salah.',
+            ], 422);
+        }
+
+        $user->password = \Illuminate\Support\Facades\Hash::make($validated['new_password']);
+        $user->save();
+
+        SystemLogService::logActivity([
+            'category' => 'auth',
+            'title' => 'Ubah Password Mandiri',
+            'description' => 'User memperbarui password akun sendiri (IP ' . $request->ip() . ')',
+            'status' => 'info',
+            'actor' => $user->username ?? $user->name,
+        ]);
+
+        return response()->json([
+            'status' => 'success',
+            'message' => 'Password berhasil diperbarui.',
+        ]);
+    }
 }

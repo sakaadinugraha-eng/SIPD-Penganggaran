@@ -67,6 +67,7 @@ import Sidebar from './components/Sidebar';
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
 import SessionTimeoutModal from './components/SessionTimeoutModal';
+import ChangePasswordModal from './components/ChangePasswordModal';
 import useIdleSession from './hooks/useIdleSession';
 import { Toaster, toast } from 'react-hot-toast';
 
@@ -122,6 +123,7 @@ function App() {
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [sessionLifetimeSeconds, setSessionLifetimeSeconds] = useState(3600);
   const [sessionNotice, setSessionNotice] = useState('');
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const [activeTab, setActiveTab] = useState(getInitialActiveTab);
   const [stats, setStats] = useState(null);
   const [statsLoading, setStatsLoading] = useState(true);
@@ -457,6 +459,7 @@ function App() {
         }}
         user={user}
         onLogout={handleLogout}
+        onOpenChangePassword={() => setChangePasswordOpen(true)}
         collapsed={collapsed}
         setCollapsed={setCollapsed}
         mobileOpen={mobileMenuOpen}
@@ -612,6 +615,11 @@ function App() {
           broadcastLogout('manual');
           performLogout('manual');
         }}
+      />
+
+      <ChangePasswordModal
+        open={changePasswordOpen}
+        onClose={() => setChangePasswordOpen(false)}
       />
     </div>
   );
