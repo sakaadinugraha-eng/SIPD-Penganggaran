@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use App\Models\User;
+use App\Services\SystemLogService;
 
 class AuthController extends Controller
 {
@@ -32,6 +33,13 @@ class AuthController extends Controller
             Auth::login($user, $request->boolean('remember', false));
             $request->session()->regenerate();
             $request->session()->put('last_activity', time());
+            SystemLogService::logActivity([
+                'category' => 'auth',
+                'title' => 'Login Berhasil',
+                'description' => 'User masuk dari IP ' . $request->ip(),
+                'status' => 'success',
+                'actor' => $user->username ?? $user->name,
+            ]);
             return response()->json([
                 'status' => 'success',
                 'message' => 'Login berhasil',
@@ -54,9 +62,20 @@ class AuthController extends Controller
 
     public function logout(Request $request)
     {
+        $actor = Auth::user()?->username ?? Auth::user()?->name;
         Auth::logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();
+
+        if ($actor) {
+            SystemLogService::logActivity([
+                'category' => 'auth',
+                'title' => 'Logout',
+                'description' => 'User keluar dari dashboard (IP ' . $request->ip() . ')',
+                'status' => 'info',
+                'actor' => $actor,
+            ]);
+        }
 
         return response()->json([
             'status' => 'success',

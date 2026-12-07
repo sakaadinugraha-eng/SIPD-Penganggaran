@@ -37,6 +37,7 @@ export default function KosongkanData({ skpdList = [], onDataReset, tahunAnggara
 
   // State untuk Reset Total Database
   const [mathAll, setMathAll] = useState({ a: 8, b: 7, answer: '' });
+  const [passwordAll, setPasswordAll] = useState('');
   const [loadingAll, setLoadingAll] = useState(false);
   const [messageAll, setMessageAll] = useState({ type: '', text: '' });
 
@@ -188,6 +189,7 @@ export default function KosongkanData({ skpdList = [], onDataReset, tahunAnggara
         },
         body: JSON.stringify({
           tahun_anggaran: Number(tahunAnggaran),
+          password: passwordAll,
         }),
       });
 
@@ -196,6 +198,7 @@ export default function KosongkanData({ skpdList = [], onDataReset, tahunAnggara
         toast.success(json.message);
         setMessageAll({ type: 'success', text: json.message });
         setMathAll(generateMath());
+        setPasswordAll('');
         fetchStats();
         if (onDataReset) onDataReset();
       } else {
@@ -747,9 +750,23 @@ export default function KosongkanData({ skpdList = [], onDataReset, tahunAnggara
               />
             </div>
 
+            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+              <label className="block text-xs font-semibold text-slate-800">
+                Verifikasi Password Admin
+              </label>
+              <input
+                type="password"
+                required
+                value={passwordAll}
+                onChange={(e) => setPasswordAll(e.target.value)}
+                placeholder="Masukkan password akun Anda untuk melanjutkan..."
+                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-rose-500"
+              />
+            </div>
+
             <button
               type="submit"
-              disabled={!mathAll.answer || loadingAll}
+              disabled={!mathAll.answer || !passwordAll || loadingAll}
               className="w-full py-3 px-4 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl transition shadow-xs disabled:opacity-40 cursor-pointer flex items-center justify-center gap-2"
             >
               {loadingAll ? (

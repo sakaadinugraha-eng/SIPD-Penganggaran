@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 
 // Global fetch interceptor to automatically support subfolder deployments (e.g. http://10.50.2.10/sipd-local/public/)
@@ -66,25 +66,26 @@ import Login from './pages/Login';
 import Sidebar from './components/Sidebar';
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
-import Dashboard from './pages/Dashboard';
-import SubKegiatan from './pages/SubKegiatan';
-import SkpdList from './pages/SkpdList';
-import KosongkanData from './pages/KosongkanData';
-import UserManagement from './pages/UserManagement';
-import RkaPrintView from './pages/RkaPrintView';
-import MasterAkun from './pages/MasterAkun';
-import MasterSumberDana from './pages/MasterSumberDana';
-import MasterSkpd from './pages/MasterSkpd';
-import Pendapatan from './pages/Pendapatan';
-import Pembiayaan from './pages/Pembiayaan';
-import PostingData from './pages/PostingData';
-import LaporanKelengkapanPerbup from './pages/LaporanKelengkapanPerbup';
-import LaporanPerbup from './pages/LaporanPerbup';
-import KomparasiStruktur from './pages/KomparasiStruktur';
-import ImportDatabase from './pages/ImportDatabase';
 import SessionTimeoutModal from './components/SessionTimeoutModal';
 import useIdleSession from './hooks/useIdleSession';
 import { Toaster, toast } from 'react-hot-toast';
+
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const SubKegiatan = lazy(() => import('./pages/SubKegiatan'));
+const SkpdList = lazy(() => import('./pages/SkpdList'));
+const KosongkanData = lazy(() => import('./pages/KosongkanData'));
+const UserManagement = lazy(() => import('./pages/UserManagement'));
+const RkaPrintView = lazy(() => import('./pages/RkaPrintView'));
+const MasterAkun = lazy(() => import('./pages/MasterAkun'));
+const MasterSumberDana = lazy(() => import('./pages/MasterSumberDana'));
+const MasterSkpd = lazy(() => import('./pages/MasterSkpd'));
+const Pendapatan = lazy(() => import('./pages/Pendapatan'));
+const Pembiayaan = lazy(() => import('./pages/Pembiayaan'));
+const PostingData = lazy(() => import('./pages/PostingData'));
+const LaporanKelengkapanPerbup = lazy(() => import('./pages/LaporanKelengkapanPerbup'));
+const LaporanPerbup = lazy(() => import('./pages/LaporanPerbup'));
+const KomparasiStruktur = lazy(() => import('./pages/KomparasiStruktur'));
+const ImportDatabase = lazy(() => import('./pages/ImportDatabase'));
 
 const VALID_TABS = new Set([
   'dashboard',
@@ -485,7 +486,15 @@ function App() {
 
         {/* Hanya Konten di Bawah Ini Yang Bergeser / Scroll */}
         <main className="flex-1 p-4 sm:p-6 overflow-y-auto overflow-x-hidden">
-          {printViewSubKegiatanId ? (
+          <Suspense
+            fallback={
+              <div className="flex items-center justify-center py-20 text-xs text-slate-500 gap-2.5">
+                <div className="w-5 h-5 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin" />
+                <span>Memuat halaman...</span>
+              </div>
+            }
+          >
+            {printViewSubKegiatanId ? (
             <RkaPrintView
               subKegiatanId={printViewSubKegiatanId}
               initialMode={printViewMode}
@@ -582,6 +591,7 @@ function App() {
               )}
             </>
           )}
+          </Suspense>
         </main>
 
         <Footer />

@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Auth;
 use App\Models\User;
+use App\Services\SystemLogService;
 
 class UserController extends Controller
 {
@@ -44,6 +45,14 @@ class UserController extends Controller
             'email' => !empty($validated['email']) ? trim($validated['email']) : trim($validated['username']) . '@sipd.local',
             'role' => $validated['role'] ?? 'operator',
             'password' => Hash::make($validated['password']),
+        ]);
+
+        SystemLogService::logActivity([
+            'category' => 'user',
+            'title' => 'Tambah Pengguna',
+            'description' => "Menambahkan user '{$user->username}' dengan role {$user->role}",
+            'status' => 'success',
+            'actor' => Auth::user()?->username ?? Auth::user()?->name,
         ]);
 
         return response()->json([
@@ -99,6 +108,14 @@ class UserController extends Controller
 
         $user->save();
 
+        SystemLogService::logActivity([
+            'category' => 'user',
+            'title' => 'Ubah Pengguna',
+            'description' => "Memperbarui user '{$user->username}' (role: {$user->role})",
+            'status' => 'info',
+            'actor' => Auth::user()?->username ?? Auth::user()?->name,
+        ]);
+
         return response()->json([
             'status' => 'success',
             'message' => 'Data pengguna berhasil diperbarui.',
@@ -131,7 +148,16 @@ class UserController extends Controller
             ], 422);
         }
 
+        $deletedUsername = $user->username;
         $user->delete();
+
+        SystemLogService::logActivity([
+            'category' => 'user',
+            'title' => 'Hapus Pengguna',
+            'description' => "Menghapus user '{$deletedUsername}'",
+            'status' => 'warning',
+            'actor' => Auth::user()?->username ?? Auth::user()?->name,
+        ]);
 
         return response()->json([
             'status' => 'success',

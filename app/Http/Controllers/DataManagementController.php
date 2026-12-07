@@ -424,6 +424,15 @@ class DataManagementController extends Controller
      */
     public function resetAll(Request $request)
     {
+        $password = (string) $request->input('password', '');
+        $user = \Illuminate\Support\Facades\Auth::user();
+        if (!$user || $password === '' || !\Illuminate\Support\Facades\Hash::check($password, $user->password)) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Password konfirmasi salah atau belum diisi.',
+            ], 422);
+        }
+
         $tahun = $request->input('tahun_anggaran');
         $filterTahun = ($tahun && $tahun !== 'all') ? (int) $tahun : null;
 
