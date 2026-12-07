@@ -1,0 +1,134 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
+use Tests\TestCase;
+
+class SecurityTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function createUser(string $role = 'admin', string $username = 'admin'): User
+    {
+        return User::create([
+            'name' => ucfirst($role) . ' User',
+            'username' => $username,
+            'email' => $username . '@sipd.local',
+            'role' => $role,
+            'password' => Hash::make('12345678'),
+        ]);
+    }
+
+    public function test_protected_api_routes_require_authentication(): void
+    {
+        $this->getJson('/api/users')->assertStatus(401);
+        $this->getJson('/api/data/stats')->assertStatus(401);
+        $this->getJson('/api/posting')->assertStatus(401);
+    }
+
+    public function test_login_returns_role_and_session_lifetime(): void
+    {
+        $this->createUser('admin', 'admin');
+
+        $this->postJson('/api/login', [
+            'username' => 'admin',
+            'password' => 'wrong-pass',
+        ])->assertStatus(401);
+
+        $response = $this->postJson('/api/login', [
+            'username' => 'admin',
+            'password' => '12345678',
+        ]);
+
+        $response->assertStatus(200)
+            ->assertJsonPath('status', 'success')
+            ->assertJsonPath('user.role', 'admin');
+
+        $this->assertArrayHasKey('session_lifetime_seconds', $response->json());
+    }
+
+    public function test_idle_session_timeout_logs_out_expired_user(): void
+    {
+        $user = $this->createUser('admin', 'admin');
+        config(['session.lifetime' => 60]);
+
+        $response = $this->actingAs($user)
+            ->withSession(['last_activity' => time() - 3700])
+            ->getJson('/api/me');
+
+        $response->assertStatus(401)
+            ->assertJson([
+                'authenticated' => false,
+                'session_expired' => true,
+            ]);
+
+        $this->assertGuest();
+    }
+
+    public function test_rbac_restricts_admin_and_operator_endpoints(): void
+    {
+        $viewer = $this->createUser('viewer', 'viewer1');
+        $operator = $this->createUser('operator', 'operator1');
+        $admin = $this->createUser('admin', 'admin1');
+
+        // Viewer cannot access admin or operator-write endpoints
+        $this->actingAs($viewer)->getJson('/api/users')->assertStatus(403);
+        $this->actingAs($viewer)->postJson('/api/data/reset-all', ['password' => '12345678'])->assertStatus(403);
+        $this->actingAs($viewer)->postJson('/api/posting', [])->assertStatus(403);
+
+        // Operator cannot access admin-only endpoints
+        $this->actingAs($operator)->getJson('/api/users')->assertStatus(403);
+        $this->actingAs($operator)->postJson('/api/data/reset-all', ['password' => '12345678'])->assertStatus(403);
+
+        // Admin can access user management
+        $this->actingAs($admin)->getJson('/api/users')->assertStatus(200);
+    }
+
+    public function test_password_policy_and_reset_all_password_verification(): void
+    {
+        $admin = $this->createUser('admin', 'admin1');
+
+        // New user password shorter than 8 characters is rejected
+        $this->actingAs($admin)->postJson('/api/users', [
+            'username' => 'operator2',
+            'name' => 'Operator Dua',
+            'role' => 'operator',
+            'password' => '1234',
+        ])->assertStatus(422);
+
+        // Hard reset without valid admin password is rejected
+        $this->actingAs($admin)->postJson('/api/data/reset-all', [
+            'tahun_anggaran' => 2026,
+            'password' => 'wrong-password',
+        ])->assertStatus(422);
+    }
+
+    public function test_sync_endpoint_enforces_token_when_configured(): void
+    {
+        config(['services.sync.token' => 'secret-sync-token']);
+
+        $this->getJson('/api/sync-rka?action=ping')->assertStatus(401);
+
+        $this->withHeaders(['X-Sync-Token' => 'wrong-token'])
+            ->getJson('/api/sync-rka?action=ping')
+            ->assertStatus(401);
+
+        $this->withHeaders(['X-Sync-Token' => 'secret-sync-token'])
+            ->getJson('/api/sync-rka?action=ping')
+            ->assertStatus(200)
+            ->assertJsonPath('status', 'success');
+    }
+
+    public function test_security_headers_are_present_on_responses(): void
+    {
+        $response = $this->get('/');
+
+        $response->assertStatus(200)
+            ->assertHeader('X-Content-Type-Options', 'nosniff')
+            ->assertHeader('X-Frame-Options', 'SAMEORIGIN')
+            ->assertHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    }
+}
