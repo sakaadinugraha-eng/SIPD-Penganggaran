@@ -86,6 +86,7 @@ const LaporanKelengkapanPerbup = lazy(() => import('./pages/LaporanKelengkapanPe
 const LaporanPerbup = lazy(() => import('./pages/LaporanPerbup'));
 const KomparasiStruktur = lazy(() => import('./pages/KomparasiStruktur'));
 const ImportDatabase = lazy(() => import('./pages/ImportDatabase'));
+const ActivityLogs = lazy(() => import('./pages/ActivityLogs'));
 
 const VALID_TABS = new Set([
   'dashboard',
@@ -101,6 +102,7 @@ const VALID_TABS = new Set([
   'master-akun',
   'sumber-dana',
   'users',
+  'activity-logs',
   'kosongkan',
   'import-db',
 ]);
@@ -277,7 +279,7 @@ function App() {
   }, [selectedSkpdFilter, selectedSubUnitFilter]);
 
   useEffect(() => {
-    if (user && (user.role || 'admin') !== 'admin' && ['users', 'kosongkan', 'import-db'].includes(activeTab)) {
+    if (user && (user.role || 'admin') !== 'admin' && ['users', 'activity-logs', 'kosongkan', 'import-db'].includes(activeTab)) {
       setActiveTab('dashboard');
     }
   }, [user, activeTab]);
@@ -572,6 +574,10 @@ function App() {
 
               {activeTab === 'users' && (
                 <UserManagement currentUser={user} />
+              )}
+
+              {activeTab === 'activity-logs' && (
+                <ActivityLogs />
               )}
 
               {activeTab === 'kosongkan' && (

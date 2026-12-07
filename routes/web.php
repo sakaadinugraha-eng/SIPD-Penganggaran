@@ -79,6 +79,7 @@ Route::prefix('api')->group(function () {
             Route::post('/data/import-sql', [DataManagementController::class, 'importSql']);
             Route::get('/data/export-sql/summary', [DataManagementController::class, 'exportSqlSummary']);
             Route::get('/data/export-sql', [DataManagementController::class, 'exportSql']);
+            Route::get('/data/activity-logs', [DataManagementController::class, 'getActivityLogs']);
 
             Route::get('/users', [UserController::class, 'index']);
             Route::post('/users', [UserController::class, 'store']);

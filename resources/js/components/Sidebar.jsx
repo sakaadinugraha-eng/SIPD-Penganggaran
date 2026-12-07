@@ -25,6 +25,7 @@ import {
   GitCompareArrows,
   GitBranch,
   Layers,
+  History,
   X
 } from 'lucide-react';
 
@@ -62,7 +63,7 @@ export default function Sidebar({
     olahDataTabIds.includes(activeTab) || true
   );
   const dataMasterTabIds = ['master-skpd', 'master-akun', 'sumber-dana'];
-  const settingsTabIds = [...dataMasterTabIds, 'import-db', 'users', 'kosongkan'];
+  const settingsTabIds = [...dataMasterTabIds, 'import-db', 'users', 'activity-logs', 'kosongkan'];
   const [settingsOpen, setSettingsOpen] = useState(
     settingsTabIds.includes(activeTab)
   );
@@ -111,6 +112,7 @@ export default function Sidebar({
     ? [
         { id: 'import-db', label: 'Import & Export DB', icon: Upload },
         { id: 'users', label: 'Atur Users', icon: Users },
+        { id: 'activity-logs', label: 'Log Aktivitas', icon: History },
         { id: 'kosongkan', label: 'Pembersihan Data', icon: Trash2, danger: true },
       ]
     : [];

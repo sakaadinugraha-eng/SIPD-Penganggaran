@@ -4,6 +4,8 @@ namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use App\Models\ActivityLog;
 use App\Models\SubKegiatanBl;
 use App\Models\Rka;
 use App\Models\SubKegiatanIndikator;
@@ -1284,6 +1286,57 @@ class DataManagementController extends Controller
         }, $filename, [
             'Content-Type' => 'application/sql; charset=UTF-8',
             'Cache-Control' => 'no-store, no-cache, must-revalidate',
+        ]);
+    }
+
+    public function getActivityLogs(Request $request)
+    {
+        if (!Schema::hasTable('activity_logs')) {
+            return response()->json([
+                'status' => 'success',
+                'data' => [],
+                'categories' => [],
+                'meta' => [
+                    'current_page' => 1,
+                    'last_page' => 1,
+                    'total' => 0,
+                    'per_page' => 25,
+                ],
+            ]);
+        }
+
+        $query = ActivityLog::query();
+
+        if ($category = trim((string) $request->input('category', ''))) {
+            $query->where('category', $category);
+        }
+
+        if ($status = trim((string) $request->input('status', ''))) {
+            $query->where('status', $status);
+        }
+
+        if ($search = trim((string) $request->input('search', ''))) {
+            $query->where(function ($q) use ($search) {
+                $q->where('title', 'like', "%{$search}%")
+                    ->orWhere('description', 'like', "%{$search}%")
+                    ->orWhere('actor', 'like', "%{$search}%");
+            });
+        }
+
+        $perPage = min(100, max(10, (int) $request->input('per_page', 25)));
+        $paginator = $query->orderByDesc('id')->paginate($perPage);
+        $categories = ActivityLog::query()->distinct()->orderBy('category')->pluck('category')->filter()->values();
+
+        return response()->json([
+            'status' => 'success',
+            'data' => $paginator->items(),
+            'categories' => $categories,
+            'meta' => [
+                'current_page' => $paginator->currentPage(),
+                'last_page' => $paginator->lastPage(),
+                'total' => $paginator->total(),
+                'per_page' => $paginator->perPage(),
+            ],
         ]);
     }
 }

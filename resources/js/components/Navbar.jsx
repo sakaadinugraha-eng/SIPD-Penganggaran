@@ -48,6 +48,7 @@ export default function Navbar({
     'master-akun': 'Pengaturan: Master Akun / Rekening Belanja & Pendapatan',
     'sumber-dana': 'Pengaturan: Master Sumber Pendanaan APBD',
     users: 'Pengaturan: Manajemen Pengguna & Hak Akses',
+    'activity-logs': 'Pengaturan: Log Aktivitas Sistem',
     kosongkan: 'Pengaturan: Manajemen & Pembersihan Data',
     'import-db': 'Pengaturan: Import & Export Database (.sql)',
     'rka-print': 'Dokumen Formulir Cetak RKA (A4 Landscape)',

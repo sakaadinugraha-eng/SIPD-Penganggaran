@@ -83,8 +83,11 @@ class SecurityTest extends TestCase
         $this->actingAs($operator)->getJson('/api/users')->assertStatus(403);
         $this->actingAs($operator)->postJson('/api/data/reset-all', ['password' => '12345678'])->assertStatus(403);
 
-        // Admin can access user management
+        // Admin can access user management and activity logs
         $this->actingAs($admin)->getJson('/api/users')->assertStatus(200);
+        $this->actingAs($admin)->getJson('/api/data/activity-logs')->assertStatus(200);
+        $this->actingAs($operator)->getJson('/api/data/activity-logs')->assertStatus(403);
+        $this->actingAs($viewer)->getJson('/api/data/activity-logs')->assertStatus(403);
     }
 
     public function test_password_policy_and_reset_all_password_verification(): void
