@@ -147,6 +147,17 @@ export default function SubKegiatanDetailModal({ sub: propSub, subKegiatan, onCl
                             {item.spek_komponen && (
                               <div className="text-[10px] text-slate-500 mt-0.5">{item.spek_komponen}</div>
                             )}
+                            {item.penerima && item.penerima !== (item.nama_komponen || item.nama_standar_harga) && (
+                              <div className="text-[10px] text-slate-600 mt-0.5">
+                                <span className="font-medium">Penerima:</span> {item.penerima}
+                              </div>
+                            )}
+                            {item.alamat && (
+                              <div className="text-[10px] text-slate-600 mt-0.5 flex items-start gap-1">
+                                <MapPin className="w-3 h-3 text-slate-400 shrink-0 mt-px" />
+                                <span>{item.alamat}</span>
+                              </div>
+                            )}
                             <div className="text-[10px] text-slate-400 font-mono mt-0.5">{item.nama_akun}</div>
                             {(item.createddate || item.updateddate || item.created_user || item.updated_user) && (
                               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-slate-500">

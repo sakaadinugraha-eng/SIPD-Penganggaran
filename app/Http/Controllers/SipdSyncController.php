@@ -312,15 +312,84 @@ class SipdSyncController extends Controller
                 ->update(['active' => 0]);
         }
 
+        // Prefetch nilai penerima, alamat, & nama_dana yang sudah ada (safe-merge agar sync Sekda tidak menimpa data Operator)
+        $existingRkaMap = [];
+        $incomingIds = collect($rkaList)->pluck('id_rinci_sub_bl')->filter()->unique()->values()->all();
+        if (!empty($incomingIds) && !empty($kodeSbl)) {
+            $existingRows = Rka::where('kode_sbl', $kodeSbl)
+                ->where('tahun_anggaran', $tahun)
+                ->whereIn('id_rinci_sub_bl', $incomingIds)
+                ->get(['id_rinci_sub_bl', 'penerima', 'alamat', 'nama_dana']);
+            foreach ($existingRows as $er) {
+                $existingRkaMap[(string) $er->id_rinci_sub_bl] = $er;
+            }
+        }
+
         foreach ($rkaList as $r) {
             $idRinci = $r['id_rinci_sub_bl'] ?? null;
             if (!$idRinci) continue;
 
-            $subsTeks = is_array($r['subs_bl_teks'] ?? null) 
-                ? ($r['subs_bl_teks']['subs_asli'] ?? '') 
-                : ($r['subs_bl_teks'] ?? ($r['nama_subs_sub_bl'] ?? ''));
+            $existingRow = $existingRkaMap[(string) $idRinci] ?? null;
 
-            $penerimaNama = trim((string) ($r['penerima'] ?? ($r['penerima_bantuan'] ?? ($r['lokus_akun_teks'] ?? ''))));
+            $subsRaw = $r['subs_bl_teks'] ?? null;
+            $subsTeks = is_array($subsRaw)
+                ? ($subsRaw['subs_asli'] ?? '')
+                : ($subsRaw ?? ($r['nama_subs_sub_bl'] ?? ''));
+
+            $namaDana = trim((string) ($r['nama_dana'] ?? ''));
+            if ($namaDana === '' && is_array($subsRaw)) {
+                $namaDana = trim((string) ($subsRaw['sumber_dana']['nama_dana'] ?? ''));
+            }
+            if ($namaDana === '' && $existingRow && !empty($existingRow->nama_dana)) {
+                $namaDana = trim((string) $existingRow->nama_dana);
+            }
+
+            $penerimaRaw = $r['penerima'] ?? ($r['penerima_bantuan'] ?? null);
+            $penerimaNama = '';
+            $alamatTeks = '';
+
+            if (is_array($penerimaRaw)) {
+                $penerimaNama = trim((string) ($penerimaRaw['nama_teks'] ?? ($penerimaRaw['nama'] ?? ($penerimaRaw['lokus_akun'] ?? ($penerimaRaw['penerima'] ?? '')))));
+                $alamatTeks = trim((string) ($penerimaRaw['alamat_teks'] ?? ($penerimaRaw['alamat'] ?? ($penerimaRaw['lokasi'] ?? ''))));
+            } else {
+                $penerimaNama = trim((string) ($penerimaRaw ?? ($r['lokus_akun'] ?? ($r['lokus_akun_teks'] ?? ''))));
+            }
+
+            if ($alamatTeks === '') {
+                $alamatTeks = trim((string) (
+                    $r['alamat']
+                    ?? ($r['alamat_teks']
+                    ?? ($r['lokasi']
+                    ?? ($r['alamat_penerima']
+                    ?? ($r['penerima_alamat']
+                    ?? ($r['alamat_lokus'] ?? '')))))
+                ));
+            }
+
+            if ($alamatTeks === '') {
+                $wilayahParts = array_filter([
+                    trim((string) ($r['nama_prop'] ?? '')),
+                    trim((string) ($r['nama_kokab'] ?? '')),
+                    trim((string) ($r['nama_camat'] ?? '')),
+                    trim((string) ($r['nama_lurah'] ?? '')),
+                ], fn ($v) => $v !== '');
+                if (!empty($wilayahParts)) {
+                    $alamatTeks = implode(', ', $wilayahParts);
+                }
+            }
+
+            if (in_array($alamatTeks, ['[?]', '-'], true)) {
+                $alamatTeks = '';
+            }
+
+            // Safe merge: jangan hapus penerima/alamat yang sudah tersimpan dari sinkronisasi operator sebelumnya
+            if ($penerimaNama === '' && $existingRow && !empty($existingRow->penerima)) {
+                $penerimaNama = trim((string) $existingRow->penerima);
+            }
+            if ($alamatTeks === '' && $existingRow && !empty($existingRow->alamat)) {
+                $alamatTeks = trim((string) $existingRow->alamat);
+            }
+
             $namaStandar = trim((string) ($r['nama_standar_harga'] ?? ''));
             $namaAkun = trim((string) ($r['nama_akun'] ?? ''));
             $namaKomponen = trim((string) ($r['nama_komponen'] ?? ''));
@@ -352,6 +421,8 @@ class SipdSyncController extends Controller
                     'nama_standar_harga' => $r['nama_standar_harga'] ?? null,
                     'nama_komponen' => $namaKomponen,
                     'spek_komponen' => $r['spek_komponen'] ?? ($r['spek'] ?? ''),
+                    'penerima' => $penerimaNama !== '' ? $penerimaNama : null,
+                    'alamat' => $alamatTeks !== '' ? $alamatTeks : null,
                     'koefisien' => $r['koefisien'] ?? null,
                     'volume' => $r['volume'] ?? ($r['volum1'] ?? ''),
                     'satuan' => $r['satuan'] ?? ($r['sat1'] ?? ''),
@@ -368,7 +439,7 @@ class SipdSyncController extends Controller
                     'rincian' => (float) ($r['rincian'] ?? ($r['total_harga'] ?? 0)),
                     'pajak' => (float) ($r['pajak'] ?? 0),
                     'id_dana' => $r['id_dana'] ?? null,
-                    'nama_dana' => $r['nama_dana'] ?? null,
+                    'nama_dana' => $namaDana !== '' ? $namaDana : null,
                     'is_paket' => $r['is_paket'] ?? 0,
                     'id_subs_sub_bl' => $r['id_subs_sub_bl'] ?? null,
                     'id_ket_sub_bl' => $r['id_ket_sub_bl'] ?? null,

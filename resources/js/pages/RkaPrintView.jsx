@@ -89,10 +89,12 @@ export default function RkaPrintView({ subKegiatanId, initialMode = 'rincian', o
     if (!groupedAccounts[rawAkun].pakets[paketNama]) {
       groupedAccounts[rawAkun].pakets[paketNama] = {
         nama_paket: paketNama,
-        sumber_dana: r.nama_dana || sub.nama_dana || 'Dana Alokasi Umum (DAU)',
+        sumber_dana: r.nama_dana || '',
         total: 0,
         keterangans: {},
       };
+    } else if (!groupedAccounts[rawAkun].pakets[paketNama].sumber_dana && r.nama_dana) {
+      groupedAccounts[rawAkun].pakets[paketNama].sumber_dana = r.nama_dana;
     }
     groupedAccounts[rawAkun].pakets[paketNama].total += Number(r.total_harga || 0);
 
@@ -472,7 +474,7 @@ export default function RkaPrintView({ subKegiatanId, initialMode = 'rincian', o
                             <td className="border border-black py-1.5 px-3 pl-5 break-words">
                               <div>[ # ] {pkt.nama_paket}</div>
                               <div className="text-[11px] font-normal italic mt-0.5">
-                                Sumber Dana : {pkt.sumber_dana}
+                                Sumber Dana : {pkt.sumber_dana || sub.nama_dana || 'Dana Alokasi Umum (DAU)'}
                               </div>
                             </td>
                             <td className="border border-black py-1.5 px-2"></td>
@@ -506,11 +508,32 @@ export default function RkaPrintView({ subKegiatanId, initialMode = 'rincian', o
                                     <tr key={itemIdx}>
                                       <td className="border border-black py-1 px-3 font-mono"></td>
                                       <td className="border border-black py-1 px-3 pl-11 break-words">
-                                        <div className="font-medium">{item.nama_komponen || item.nama_standar_harga}</div>
-                                        {item.spek_komponen && (
-                                          <div className="text-[11px] text-black font-normal mt-0.5">
-                                            Spesifikasi : {item.spek_komponen}
-                                          </div>
+                                        {item.penerima ? (
+                                          <>
+                                            <div className="font-medium">
+                                              {item.penerima}{item.jenis_bl ? ` [${item.jenis_bl}]` : ''}
+                                            </div>
+                                            <div className="text-[11px] text-black font-normal mt-0.5">
+                                              Alamat : {item.alamat || '[?]'}
+                                            </div>
+                                            <div className="text-[11px] text-black font-normal mt-0.5">
+                                              {item.nama_komponen || item.nama_standar_harga}
+                                            </div>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <div className="font-medium">{item.nama_komponen || item.nama_standar_harga}</div>
+                                            {item.spek_komponen && (
+                                              <div className="text-[11px] text-black font-normal mt-0.5">
+                                                Spesifikasi : {item.spek_komponen}
+                                              </div>
+                                            )}
+                                            {item.alamat && (
+                                              <div className="text-[11px] text-black font-normal mt-0.5">
+                                                Alamat : {item.alamat}
+                                              </div>
+                                            )}
+                                          </>
                                         )}
                                       </td>
                                       <td className="border border-black py-1 px-2 text-center font-mono break-words">

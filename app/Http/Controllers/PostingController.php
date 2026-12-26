@@ -201,14 +201,14 @@ class PostingController extends Controller
                 INSERT INTO posting_rka (
                     posting_id, id_rinci_sub_bl, id_unik, id_sub_bl, id_bl, id_unit, id_skpd, id_sub_skpd,
                     kode_bl, kode_sbl, kode_akun, nama_akun, kode_standar_harga, nama_standar_harga,
-                    nama_komponen, spek_komponen, koefisien, volume, satuan, harga_satuan, total_harga,
+                    nama_komponen, spek_komponen, penerima, alamat, koefisien, volume, satuan, harga_satuan, total_harga,
                     rincian, pajak, id_dana, nama_dana, is_paket, subs_bl_teks, ket_bl_teks, jenis_bl,
                     tahun_anggaran, created_at, updated_at
                 )
                 SELECT 
                     ?, id_rinci_sub_bl, id_unik, id_sub_bl, id_bl, id_unit, id_skpd, id_sub_skpd,
                     kode_bl, kode_sbl, kode_akun, nama_akun, kode_standar_harga, nama_standar_harga,
-                    nama_komponen, spek_komponen, koefisien, volume, satuan, harga_satuan, total_harga,
+                    nama_komponen, spek_komponen, penerima, alamat, koefisien, volume, satuan, harga_satuan, total_harga,
                     rincian, pajak, id_dana, nama_dana, is_paket, subs_bl_teks, ket_bl_teks, jenis_bl,
                     tahun_anggaran, NOW(), NOW()
                 FROM data_rka 
@@ -374,14 +374,14 @@ class PostingController extends Controller
                 INSERT INTO posting_rka (
                     posting_id, id_rinci_sub_bl, id_unik, id_sub_bl, id_bl, id_unit, id_skpd, id_sub_skpd,
                     kode_bl, kode_sbl, kode_akun, nama_akun, kode_standar_harga, nama_standar_harga,
-                    nama_komponen, spek_komponen, koefisien, volume, satuan, harga_satuan, total_harga,
+                    nama_komponen, spek_komponen, penerima, alamat, koefisien, volume, satuan, harga_satuan, total_harga,
                     rincian, pajak, id_dana, nama_dana, is_paket, subs_bl_teks, ket_bl_teks, jenis_bl,
                     tahun_anggaran, created_at, updated_at
                 )
                 SELECT 
                     ?, id_rinci_sub_bl, id_unik, id_sub_bl, id_bl, id_unit, id_skpd, id_sub_skpd,
                     kode_bl, kode_sbl, kode_akun, nama_akun, kode_standar_harga, nama_standar_harga,
-                    nama_komponen, spek_komponen, koefisien, volume, satuan, harga_satuan, total_harga,
+                    nama_komponen, spek_komponen, penerima, alamat, koefisien, volume, satuan, harga_satuan, total_harga,
                     rincian, pajak, id_dana, nama_dana, is_paket, subs_bl_teks, ket_bl_teks, jenis_bl,
                     tahun_anggaran, NOW(), NOW()
                 FROM data_rka 
@@ -537,14 +537,14 @@ class PostingController extends Controller
                 INSERT INTO data_rka (
                     id_rinci_sub_bl, id_unik, id_sub_bl, id_bl, id_unit, id_skpd, id_sub_skpd,
                     kode_bl, kode_sbl, kode_akun, nama_akun, kode_standar_harga, nama_standar_harga,
-                    nama_komponen, spek_komponen, koefisien, volume, satuan, harga_satuan, total_harga,
+                    nama_komponen, spek_komponen, penerima, alamat, koefisien, volume, satuan, harga_satuan, total_harga,
                     rincian, pajak, id_dana, nama_dana, is_paket, subs_bl_teks, ket_bl_teks, jenis_bl,
                     tahun_anggaran, active, created_at, updated_at
                 )
                 SELECT 
                     id_rinci_sub_bl, id_unik, id_sub_bl, id_bl, id_unit, id_skpd, id_sub_skpd,
                     kode_bl, kode_sbl, kode_akun, nama_akun, kode_standar_harga, nama_standar_harga,
-                    nama_komponen, spek_komponen, koefisien, volume, satuan, harga_satuan, total_harga,
+                    nama_komponen, spek_komponen, penerima, alamat, koefisien, volume, satuan, harga_satuan, total_harga,
                     rincian, pajak, id_dana, nama_dana, is_paket, subs_bl_teks, ket_bl_teks, jenis_bl,
                     tahun_anggaran, 1, NOW(), NOW()
                 FROM posting_rka 
