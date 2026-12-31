@@ -148,6 +148,7 @@ export default function ImportDatabase({ onDataImported, tahunAnggaran = '2026',
   const [exportSummary, setExportSummary] = useState(null);
   const [loadingExportSummary, setLoadingExportSummary] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [selectedFile, setSelectedFile] = useState(null);
   const [serverFiles, setServerFiles] = useState([]);
   const [selectedServerFile, setSelectedServerFile] = useState('');
@@ -221,6 +222,30 @@ export default function ImportDatabase({ onDataImported, tahunAnggaran = '2026',
     setTargetTahun(String(tahunAnggaran));
     setExportTahun(String(tahunAnggaran));
   }, [tahunAnggaran]);
+
+  useEffect(() => {
+    const busy = importing || exporting;
+    if (!busy) {
+      setElapsedSeconds(0);
+      return;
+    }
+
+    setElapsedSeconds(0);
+    const timer = window.setInterval(() => {
+      setElapsedSeconds((prev) => prev + 1);
+    }, 1000);
+
+    const handleBeforeUnload = (e) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, [importing, exporting]);
 
   const toggleGroup = (setter, groupId) => {
     setter((prev) =>
@@ -368,14 +393,30 @@ export default function ImportDatabase({ onDataImported, tahunAnggaran = '2026',
         });
       }
 
-      const json = await res.json();
-      if (res.ok && json.status === 'success') {
+      const rawText = await res.text();
+      let json = null;
+      try {
+        json = rawText ? JSON.parse(rawText) : null;
+      } catch {
+        json = null;
+      }
+
+      if (res.ok && json?.status === 'success') {
         toast.success(json.message);
         setResult(json.data);
         setConfirmOverwrite(false);
         if (onDataImported) onDataImported();
       } else {
-        const msg = json.message || 'Gagal mengimpor database SQL.';
+        let msg = json?.message;
+        if (!msg) {
+          if (res.status === 413) {
+            msg = 'Ukuran file melebihi batas upload server (HTTP 413). Gunakan mode "File di Server (storage/app)" atau naikkan batas upload PHP/web server.';
+          } else if (res.status === 504) {
+            msg = 'Koneksi ke server timeout (HTTP 504) karena ukuran file besar. Cek apakah proses di server sudah selesai sebelum mengulang.';
+          } else {
+            msg = `Gagal mengimpor database SQL (HTTP ${res.status}).`;
+          }
+        }
         setErrorMsg(msg);
         toast.error(msg);
       }
@@ -390,8 +431,57 @@ export default function ImportDatabase({ onDataImported, tahunAnggaran = '2026',
 
   const formatNumber = (val) => Number(val || 0).toLocaleString('id-ID');
 
+  const formatElapsed = (secs) => {
+    const mins = Math.floor(secs / 60);
+    const rem = secs % 60;
+    return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+  };
+
   return (
     <div className="w-full space-y-6">
+      {(importing || exporting) && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-live="assertive"
+          aria-label={importing ? 'Proses Import SQL Berlangsung' : 'Proses Export SQL Berlangsung'}
+        >
+          <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-xl p-6 space-y-4">
+            <div className="flex items-start gap-3.5">
+              <div className="w-11 h-11 rounded-xl bg-indigo-50 border border-indigo-200 flex items-center justify-center text-indigo-600 shrink-0">
+                <RefreshCw className="w-5 h-5 animate-spin" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-sm font-bold text-slate-900">
+                  {importing ? 'Sedang Memproses & Mengimpor SQL...' : 'Sedang Menyiapkan File Export .sql...'}
+                </h3>
+                <p className="text-xs text-slate-500 mt-1">
+                  {importing
+                    ? `Menyimpan data ke Tahun Anggaran ${targetTahun}${sourceMode === 'server' && selectedServerFile ? ` (${selectedServerFile})` : selectedFile ? ` (${selectedFile.name})` : ''}.`
+                    : `Mengekspor data Tahun Anggaran ${exportTahun} ke file .sql.`}
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 flex items-center justify-between text-xs">
+              <span className="text-slate-600 font-medium flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5 text-indigo-600" />
+                <span>Waktu berjalan</span>
+              </span>
+              <span className="font-mono font-bold text-indigo-700">{formatElapsed(elapsedSeconds)}</span>
+            </div>
+
+            <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 flex items-start gap-2.5 text-xs text-amber-900">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <span>
+                <strong>Jangan tutup tab, me-refresh halaman, atau berpindah menu</strong> sampai proses ini selesai agar data tidak terputus di tengah jalan.
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Header */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div className="flex items-start gap-3.5">
