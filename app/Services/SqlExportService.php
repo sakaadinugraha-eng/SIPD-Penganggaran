@@ -13,26 +13,30 @@ class SqlExportService
     private const EXCLUDED_COLUMNS = ['id', 'created_at', 'updated_at'];
 
     /**
-     * Ambil ringkasan jumlah baris per tabel utama untuk tahun anggaran tertentu.
+     * Ambil ringkasan jumlah baris per tabel untuk tahun anggaran dan grup modul tertentu.
      *
+     * @param array<int, string> $groups
      * @return array<string, int>
      */
-    public function getExportSummary(int $tahunAnggaran): array
+    public function getExportSummary(int $tahunAnggaran, bool $activeOnly = false, array $groups = ['main']): array
     {
         $counts = [];
-        foreach (SqlImportService::ALLOWED_TABLES as $table) {
-            $counts[$table] = (int) DB::table($table)
-                ->where('tahun_anggaran', $tahunAnggaran)
-                ->count();
+        foreach (SqlImportService::resolveTablesForGroups($groups) as $table) {
+            if (!Schema::hasTable($table)) {
+                continue;
+            }
+            $counts[$table] = (int) $this->buildTableQuery($table, $tahunAnggaran, $activeOnly)->count();
         }
 
         return $counts;
     }
 
     /**
-     * Stream dump SQL berisi statement INSERT untuk 4 tabel utama ke output PHP.
+     * Stream dump SQL berisi statement INSERT untuk grup tabel terpilih ke output PHP.
+     *
+     * @param array<int, string> $groups
      */
-    public function streamToOutput(int $tahunAnggaran): void
+    public function streamToOutput(int $tahunAnggaran, bool $activeOnly = false, array $groups = ['main']): void
     {
         if (function_exists('set_time_limit')) {
             @set_time_limit(0);
@@ -40,27 +44,39 @@ class SqlExportService
 
         DB::connection()->disableQueryLog();
 
+        $tables = array_values(array_filter(
+            SqlImportService::resolveTablesForGroups($groups),
+            static fn (string $t): bool => Schema::hasTable($t)
+        ));
+
+        $filterLabel = $activeOnly ? 'Data Aktif Saja (active = 1)' : 'Semua Data (Aktif & Non-Aktif)';
+        $groupsLabel = implode(', ', $groups);
+
         echo "-- ============================================================\n";
         echo "-- SIPD-Local Database Export\n";
         echo "-- Tahun Anggaran : {$tahunAnggaran}\n";
+        echo "-- Filter Data    : {$filterLabel}\n";
+        echo "-- Modul          : {$groupsLabel}\n";
         echo '-- Tanggal Export : ' . now()->format('Y-m-d H:i:s') . "\n";
-        echo "-- Tabel          : " . implode(', ', SqlImportService::ALLOWED_TABLES) . "\n";
+        echo "-- Tabel          : " . implode(', ', $tables) . "\n";
         echo "-- ============================================================\n\n";
         echo "SET NAMES utf8mb4;\n\n";
 
-        foreach (SqlImportService::ALLOWED_TABLES as $table) {
+        foreach ($tables as $table) {
+            $excluded = $table === 'posting_sessions'
+                ? ['created_at', 'updated_at']
+                : self::EXCLUDED_COLUMNS;
+
             $columns = array_values(array_diff(
                 Schema::getColumnListing($table),
-                self::EXCLUDED_COLUMNS
+                $excluded
             ));
 
             if (empty($columns)) {
                 continue;
             }
 
-            $total = (int) DB::table($table)
-                ->where('tahun_anggaran', $tahunAnggaran)
-                ->count();
+            $total = (int) $this->buildTableQuery($table, $tahunAnggaran, $activeOnly)->count();
 
             echo "-- ------------------------------------------------------------\n";
             echo "-- Tabel `{$table}` ({$total} baris)\n";
@@ -72,11 +88,10 @@ class SqlExportService
             }
 
             $colListSql = implode(', ', array_map(static fn (string $c): string => "`{$c}`", $columns));
-            $selectCols = array_merge(['id'], $columns);
+            $selectCols = in_array('id', $columns, true) ? $columns : array_merge(['id'], $columns);
 
-            DB::table($table)
+            $this->buildTableQuery($table, $tahunAnggaran, $activeOnly)
                 ->select($selectCols)
-                ->where('tahun_anggaran', $tahunAnggaran)
                 ->orderBy('id')
                 ->chunkById(250, function ($rows) use ($table, $columns, $colListSql): void {
                     $tuples = [];
@@ -133,9 +148,25 @@ class SqlExportService
     }
 
     /**
-     * Simpan dump SQL untuk tahun anggaran tertentu ke file lokal.
+     * Bangun query dasar untuk tabel export berdasarkan tahun anggaran dan opsi filter aktif.
      */
-    public function saveToFile(int $tahunAnggaran, string $filePath): bool
+    private function buildTableQuery(string $table, int $tahunAnggaran, bool $activeOnly)
+    {
+        $query = DB::table($table)->where('tahun_anggaran', $tahunAnggaran);
+
+        if ($activeOnly && Schema::hasColumn($table, 'active')) {
+            $query->where('active', 1);
+        }
+
+        return $query;
+    }
+
+    /**
+     * Simpan dump SQL untuk tahun anggaran tertentu ke file lokal.
+     *
+     * @param array<int, string> $groups
+     */
+    public function saveToFile(int $tahunAnggaran, string $filePath, bool $activeOnly = false, array $groups = ['main']): bool
     {
         $dir = dirname($filePath);
         if (!is_dir($dir)) {
@@ -144,7 +175,7 @@ class SqlExportService
 
         ob_start();
         try {
-            $this->streamToOutput($tahunAnggaran);
+            $this->streamToOutput($tahunAnggaran, $activeOnly, $groups);
             $content = ob_get_clean();
         } catch (\Throwable $e) {
             if (ob_get_level() > 0) {

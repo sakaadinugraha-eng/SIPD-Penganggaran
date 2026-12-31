@@ -68,11 +68,83 @@ const TARGET_TABLES = [
   },
 ];
 
+const MODULE_GROUPS = [
+  {
+    id: 'main',
+    label: 'Data Anggaran & Master (10 Tabel)',
+    desc: 'Belanja & RKA, Pendapatan, Pembiayaan, Master Akun, dan Sumber Dana.',
+  },
+  {
+    id: 'skpd',
+    label: 'Master SKPD (data_unit)',
+    desc: 'Daftar SKPD, unit kerja, dan data kepala SKPD.',
+  },
+  {
+    id: 'posting',
+    label: 'Data Posting & Tahapan (11 Tabel)',
+    desc: 'Tahapan posting, sesi posting, serta seluruh snapshot posting_*.',
+  },
+];
+
+const EXTRA_TABLE_LABELS = {
+  data_unit: 'Master SKPD',
+  master_tahapan_posting: 'Master Tahapan Posting',
+  posting_sessions: 'Sesi Posting',
+  posting_sub_keg_bl: 'Posting Sub Kegiatan',
+  posting_rka: 'Posting Rincian RKA',
+  posting_capaian_prog: 'Posting Capaian Program',
+  posting_indikator: 'Posting Indikator Sub Kegiatan',
+  posting_pendapatan: 'Posting Pendapatan',
+  posting_pembiayaan: 'Posting Pembiayaan',
+  posting_unit: 'Posting Master SKPD',
+  posting_akun: 'Posting Master Akun',
+  posting_sumber_dana: 'Posting Sumber Dana',
+};
+
+function ModuleGroupChecklist({ label, selected, onToggle, helperText }) {
+  return (
+    <div>
+      <label className="block text-xs font-bold text-slate-700 mb-2">{label}</label>
+      <div className="space-y-2">
+        {MODULE_GROUPS.map((grp) => {
+          const checked = selected.includes(grp.id);
+          return (
+            <label
+              key={grp.id}
+              className={`flex items-start gap-2.5 p-3 rounded-xl border transition cursor-pointer select-none ${
+                checked
+                  ? 'bg-indigo-50/50 border-indigo-200'
+                  : 'bg-slate-50 border-slate-200 hover:border-slate-300'
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={checked}
+                onChange={() => onToggle(grp.id)}
+                className="w-4 h-4 mt-0.5 rounded accent-indigo-600 cursor-pointer shrink-0"
+              />
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-slate-800">{grp.label}</div>
+                <div className="text-[11px] text-slate-500 mt-0.5">{grp.desc}</div>
+              </div>
+            </label>
+          );
+        })}
+      </div>
+      {helperText && <p className="text-[11px] text-slate-500 mt-1.5">{helperText}</p>}
+    </div>
+  );
+}
+
 export default function ImportDatabase({ onDataImported, tahunAnggaran = '2026', availableYears = [2027, 2026, 2025] }) {
   const [actionTab, setActionTab] = useState('import'); // 'import' | 'export'
   const [sourceMode, setSourceMode] = useState('server'); // 'upload' | 'server'
   const [targetTahun, setTargetTahun] = useState(String(tahunAnggaran));
+  const [importGroups, setImportGroups] = useState(['main', 'skpd', 'posting']);
+  const [importActiveOnly, setImportActiveOnly] = useState(false);
   const [exportTahun, setExportTahun] = useState(String(tahunAnggaran));
+  const [exportGroups, setExportGroups] = useState(['main', 'skpd', 'posting']);
+  const [exportActiveOnly, setExportActiveOnly] = useState(true);
   const [exportSummary, setExportSummary] = useState(null);
   const [loadingExportSummary, setLoadingExportSummary] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -150,10 +222,24 @@ export default function ImportDatabase({ onDataImported, tahunAnggaran = '2026',
     setExportTahun(String(tahunAnggaran));
   }, [tahunAnggaran]);
 
-  const fetchExportSummary = async (yr = exportTahun) => {
+  const toggleGroup = (setter, groupId) => {
+    setter((prev) =>
+      prev.includes(groupId) ? prev.filter((id) => id !== groupId) : [...prev, groupId]
+    );
+  };
+
+  const fetchExportSummary = async (yr = exportTahun, activeOnly = exportActiveOnly, groups = exportGroups) => {
+    if (!groups.length) {
+      setExportSummary({ counts: {}, total_rows: 0 });
+      return;
+    }
     setLoadingExportSummary(true);
     try {
-      const params = new URLSearchParams({ tahun_anggaran: String(yr) });
+      const params = new URLSearchParams({
+        tahun_anggaran: String(yr),
+        active_only: activeOnly ? '1' : '0',
+        groups: groups.join(','),
+      });
       const res = await fetch(`/api/data/export-sql/summary?${params.toString()}`);
       const json = await res.json();
       if (json.status === 'success') {
@@ -168,14 +254,22 @@ export default function ImportDatabase({ onDataImported, tahunAnggaran = '2026',
 
   useEffect(() => {
     if (actionTab === 'export') {
-      fetchExportSummary(exportTahun);
+      fetchExportSummary(exportTahun, exportActiveOnly, exportGroups);
     }
-  }, [actionTab, exportTahun]);
+  }, [actionTab, exportTahun, exportActiveOnly, exportGroups]);
 
   const handleExport = async () => {
+    if (!exportGroups.length) {
+      toast.error('Pilih minimal satu bagian data untuk di-export.');
+      return;
+    }
     setExporting(true);
     try {
-      const params = new URLSearchParams({ tahun_anggaran: String(exportTahun) });
+      const params = new URLSearchParams({
+        tahun_anggaran: String(exportTahun),
+        active_only: exportActiveOnly ? '1' : '0',
+        groups: exportGroups.join(','),
+      });
       const res = await fetch(`/api/data/export-sql?${params.toString()}`);
 
       if (!res.ok) {
@@ -235,6 +329,10 @@ export default function ImportDatabase({ onDataImported, tahunAnggaran = '2026',
       toast.error('Pilih file .sql dari daftar server terlebih dahulu.');
       return;
     }
+    if (!importGroups.length) {
+      toast.error('Pilih minimal satu bagian data untuk di-import.');
+      return;
+    }
     if (!confirmOverwrite) {
       toast.error('Centang persetujuan timpa data terlebih dahulu.');
       return;
@@ -247,6 +345,8 @@ export default function ImportDatabase({ onDataImported, tahunAnggaran = '2026',
         const formData = new FormData();
         formData.append('sql_file', selectedFile);
         formData.append('tahun_anggaran', String(targetTahun));
+        formData.append('groups', importGroups.join(','));
+        formData.append('active_only', importActiveOnly ? '1' : '0');
         res = await fetch('/api/data/import-sql', {
           method: 'POST',
           headers: { Accept: 'application/json' },
@@ -262,6 +362,8 @@ export default function ImportDatabase({ onDataImported, tahunAnggaran = '2026',
           body: JSON.stringify({
             server_file: selectedServerFile,
             tahun_anggaran: Number(targetTahun),
+            groups: importGroups,
+            active_only: importActiveOnly,
           }),
         });
       }
@@ -356,7 +458,7 @@ export default function ImportDatabase({ onDataImported, tahunAnggaran = '2026',
               </div>
               <button
                 type="button"
-                onClick={() => fetchExportSummary(exportTahun)}
+                onClick={() => fetchExportSummary(exportTahun, exportActiveOnly)}
                 disabled={loadingExportSummary}
                 className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-indigo-600 hover:text-indigo-700 cursor-pointer shrink-0"
               >
@@ -383,24 +485,73 @@ export default function ImportDatabase({ onDataImported, tahunAnggaran = '2026',
               </select>
             </div>
 
+            <ModuleGroupChecklist
+              label="Bagian Data yang Di-export"
+              selected={exportGroups}
+              onToggle={(id) => toggleGroup(setExportGroups, id)}
+            />
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-2">
+                Cakupan Status Data
+              </label>
+              <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl" role="group" aria-label="Cakupan Status Data Export">
+                <button
+                  type="button"
+                  onClick={() => setExportActiveOnly(true)}
+                  aria-pressed={exportActiveOnly}
+                  className={`py-2 px-3 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    exportActiveOnly
+                      ? 'bg-white text-indigo-700 shadow-xs border border-slate-200'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Data Aktif Saja
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExportActiveOnly(false)}
+                  aria-pressed={!exportActiveOnly}
+                  className={`py-2 px-3 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    !exportActiveOnly
+                      ? 'bg-white text-indigo-700 shadow-xs border border-slate-200'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Semua Data (Aktif &amp; Non-Aktif)
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-500 mt-1.5">
+                {exportActiveOnly
+                  ? 'Hanya mengekspor baris berstatus aktif (active = 1). Riwayat data yang sudah dinonaktifkan tidak ikut.'
+                  : 'Mengekspor seluruh baris pada tahun anggaran terpilih, termasuk data non-aktif (active = 0).'}
+              </p>
+            </div>
+
             <div className="rounded-xl border border-slate-200 bg-slate-50/70 divide-y divide-slate-200/70">
               <div className="px-4 py-2.5 flex items-center justify-between text-xs font-bold text-slate-700">
-                <span>Ringkasan Data TA {exportTahun}</span>
+                <span>
+                  Ringkasan Data TA {exportTahun} ({exportActiveOnly ? 'Aktif Saja' : 'Semua Data'})
+                </span>
                 <span className="text-indigo-700">
                   {loadingExportSummary ? 'Menghitung...' : `${formatNumber(exportSummary?.total_rows || 0)} total baris`}
                 </span>
               </div>
-              {TARGET_TABLES.map((tbl) => (
-                <div key={tbl.name} className="px-4 py-2.5 flex items-center justify-between text-xs">
-                  <div>
-                    <div className="font-semibold text-slate-800">{tbl.label}</div>
-                    <div className="font-mono text-[11px] text-slate-500">{tbl.name}</div>
+              {Object.entries(exportSummary?.counts || {}).map(([tableName, count]) => {
+                const targetMeta = TARGET_TABLES.find((t) => t.name === tableName);
+                const tableLabel = targetMeta?.label || EXTRA_TABLE_LABELS[tableName] || tableName;
+                return (
+                  <div key={tableName} className="px-4 py-2 flex items-center justify-between text-xs">
+                    <div>
+                      <div className="font-semibold text-slate-800">{tableLabel}</div>
+                      <div className="font-mono text-[11px] text-slate-500">{tableName}</div>
+                    </div>
+                    <span className="font-bold text-slate-700">
+                      {loadingExportSummary ? '...' : `${formatNumber(count)} baris`}
+                    </span>
                   </div>
-                  <span className="font-bold text-slate-700">
-                    {loadingExportSummary ? '...' : `${formatNumber(exportSummary?.counts?.[tbl.name] || 0)} baris`}
-                  </span>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             {!loadingExportSummary && (exportSummary?.total_rows || 0) === 0 && (
@@ -619,6 +770,46 @@ export default function ImportDatabase({ onDataImported, tahunAnggaran = '2026',
               </button>
             </div>
           )}
+
+          {/* Pilihan Modul & Filter Status Import */}
+          <ModuleGroupChecklist
+            label="Bagian Data yang Di-import"
+            selected={importGroups}
+            onToggle={(id) => toggleGroup(setImportGroups, id)}
+            helperText="Hanya bagian yang dicentang dan tersedia di dalam file .sql yang akan diproses dan menimpa data pada TA tujuan."
+          />
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-2">
+              Filter Status Data saat Import
+            </label>
+            <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl" role="group" aria-label="Filter Status Data Import">
+              <button
+                type="button"
+                onClick={() => setImportActiveOnly(false)}
+                aria-pressed={!importActiveOnly}
+                className={`py-2 px-3 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  !importActiveOnly
+                    ? 'bg-white text-indigo-700 shadow-xs border border-slate-200'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Sesuai Isi File .sql
+              </button>
+              <button
+                type="button"
+                onClick={() => setImportActiveOnly(true)}
+                aria-pressed={importActiveOnly}
+                className={`py-2 px-3 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  importActiveOnly
+                    ? 'bg-white text-indigo-700 shadow-xs border border-slate-200'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Hanya Data Aktif (active = 1)
+              </button>
+            </div>
+          </div>
 
           {/* Overwrite Warning & Confirmation */}
           <div className="rounded-xl bg-amber-50 border border-amber-200 p-3.5 space-y-2.5">

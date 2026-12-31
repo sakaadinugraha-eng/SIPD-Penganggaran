@@ -1086,9 +1086,13 @@ class DataManagementController extends Controller
             'sql_file' => 'nullable|file|max:204800',
             'server_file' => 'nullable|string|max:255',
             'tahun_anggaran' => 'nullable|integer|min:2020|max:2100',
+            'groups' => 'nullable',
+            'active_only' => 'nullable|boolean',
         ]);
 
         $tahunAnggaran = (int) ($request->input('tahun_anggaran') ?: 2026);
+        $groups = $this->parseModuleGroups($request, ['main', 'skpd', 'posting']);
+        $activeOnly = $request->boolean('active_only', false);
         $tempPath = null;
 
         try {
@@ -1124,7 +1128,7 @@ class DataManagementController extends Controller
                 ], 422);
             }
 
-            $result = $importer->importFromFile($targetPath, true, $tahunAnggaran);
+            $result = $importer->importFromFile($targetPath, true, $tahunAnggaran, $groups, $activeOnly);
             $totalRows = array_sum($result['counts']);
 
             if ($totalRows === 0) {
@@ -1175,15 +1179,21 @@ class DataManagementController extends Controller
     {
         $request->validate([
             'tahun_anggaran' => 'nullable|integer|min:2020|max:2100',
+            'active_only' => 'nullable|boolean',
+            'groups' => 'nullable',
         ]);
 
         $tahunAnggaran = (int) ($request->input('tahun_anggaran') ?: 2026);
-        $counts = $exporter->getExportSummary($tahunAnggaran);
+        $activeOnly = $request->boolean('active_only', true);
+        $groups = $this->parseModuleGroups($request, ['main']);
+        $counts = $exporter->getExportSummary($tahunAnggaran, $activeOnly, $groups);
 
         return response()->json([
             'status' => 'success',
             'data' => [
                 'tahun_anggaran' => $tahunAnggaran,
+                'active_only' => $activeOnly,
+                'groups' => $groups,
                 'counts' => $counts,
                 'total_rows' => array_sum($counts),
             ],
@@ -1268,32 +1278,59 @@ class DataManagementController extends Controller
     }
 
     /**
-     * Export 4 tabel utama Belanja & RKA menjadi file .sql yang kompatibel dengan fitur Import SQL
+     * Export tabel SIPD terpilih menjadi file .sql yang kompatibel dengan fitur Import SQL
      */
     public function exportSql(Request $request, SqlExportService $exporter)
     {
         $request->validate([
             'tahun_anggaran' => 'nullable|integer|min:2020|max:2100',
+            'active_only' => 'nullable|boolean',
+            'groups' => 'nullable',
         ]);
 
         $tahunAnggaran = (int) ($request->input('tahun_anggaran') ?: 2026);
-        $counts = $exporter->getExportSummary($tahunAnggaran);
+        $activeOnly = $request->boolean('active_only', true);
+        $groups = $this->parseModuleGroups($request, ['main']);
+        $counts = $exporter->getExportSummary($tahunAnggaran, $activeOnly, $groups);
 
         if (array_sum($counts) === 0) {
+            $scopeMsg = $activeOnly ? 'data aktif' : 'data';
             return response()->json([
                 'status' => 'error',
-                'message' => "Tidak ada data untuk Tahun Anggaran {$tahunAnggaran} yang dapat di-export.",
+                'message' => "Tidak ada {$scopeMsg} untuk Tahun Anggaran {$tahunAnggaran} yang dapat di-export.",
             ], 422);
         }
 
-        $filename = "sipd-local-ta-{$tahunAnggaran}-" . now()->format('Ymd-His') . '.sql';
+        $scopeSlug = $activeOnly ? 'aktif' : 'semua';
+        $groupSlug = count($groups) === 3 ? 'full-' : '';
+        $filename = "sipd-local-ta-{$tahunAnggaran}-{$groupSlug}{$scopeSlug}-" . now()->format('Ymd-His') . '.sql';
 
-        return response()->streamDownload(function () use ($exporter, $tahunAnggaran): void {
-            $exporter->streamToOutput($tahunAnggaran);
+        return response()->streamDownload(function () use ($exporter, $tahunAnggaran, $activeOnly, $groups): void {
+            $exporter->streamToOutput($tahunAnggaran, $activeOnly, $groups);
         }, $filename, [
             'Content-Type' => 'application/sql; charset=UTF-8',
             'Cache-Control' => 'no-store, no-cache, must-revalidate',
         ]);
+    }
+
+    /**
+     * Parse parameter grup modul (main, skpd, posting) dari query string atau form payload.
+     *
+     * @param array<int, string> $default
+     * @return array<int, string>
+     */
+    private function parseModuleGroups(Request $request, array $default): array
+    {
+        $raw = $request->input('groups');
+        if ($raw === null || $raw === '' || $raw === []) {
+            return $default;
+        }
+
+        $items = is_array($raw) ? $raw : explode(',', (string) $raw);
+        $allowed = ['main', 'skpd', 'posting'];
+        $parsed = array_values(array_intersect($allowed, array_map('trim', $items)));
+
+        return !empty($parsed) ? $parsed : $default;
     }
 
     public function getActivityLogs(Request $request)

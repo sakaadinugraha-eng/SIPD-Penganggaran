@@ -24,6 +24,58 @@ class SqlImportService
         'data_sumber_dana',
     ];
 
+    public const SKPD_TABLES = [
+        'data_unit',
+    ];
+
+    public const POSTING_TABLES = [
+        'master_tahapan_posting',
+        'posting_sessions',
+        'posting_sub_keg_bl',
+        'posting_rka',
+        'posting_capaian_prog',
+        'posting_indikator',
+        'posting_pendapatan',
+        'posting_pembiayaan',
+        'posting_unit',
+        'posting_akun',
+        'posting_sumber_dana',
+    ];
+
+    public const POSTING_CHILD_TABLES = [
+        'posting_sub_keg_bl',
+        'posting_rka',
+        'posting_capaian_prog',
+        'posting_indikator',
+        'posting_pendapatan',
+        'posting_pembiayaan',
+        'posting_unit',
+        'posting_akun',
+        'posting_sumber_dana',
+    ];
+
+    /**
+     * Kembalikan daftar tabel berdasarkan grup modul yang dipilih.
+     *
+     * @param array<int, string> $groups
+     * @return array<int, string>
+     */
+    public static function resolveTablesForGroups(array $groups): array
+    {
+        $tables = [];
+        if (in_array('main', $groups, true)) {
+            $tables = array_merge($tables, self::ALLOWED_TABLES);
+        }
+        if (in_array('skpd', $groups, true)) {
+            $tables = array_merge($tables, self::SKPD_TABLES);
+        }
+        if (in_array('posting', $groups, true)) {
+            $tables = array_merge($tables, self::POSTING_TABLES);
+        }
+
+        return array_values(array_unique($tables));
+    }
+
     /**
      * Pemetaan nama kolom dari dump WP-SIPD ke skema sipd-local.
      */
@@ -138,10 +190,20 @@ class SqlImportService
      *
      * @return array{counts: array<string, int>, skipped_tables: array<string, int>, pagu_synced_rows: int, tahun_anggaran: int, duration_ms: int}
      */
-    public function importFromFile(string $filePath, bool $truncateFirst = true, int $tahunAnggaran = 2026): array
-    {
+    public function importFromFile(
+        string $filePath,
+        bool $truncateFirst = true,
+        int $tahunAnggaran = 2026,
+        array $groups = ['main', 'skpd', 'posting'],
+        bool $activeOnly = false
+    ): array {
         if (!is_file($filePath) || !is_readable($filePath)) {
             throw new RuntimeException("File SQL tidak ditemukan atau tidak dapat dibaca: {$filePath}");
+        }
+
+        $targetTables = self::resolveTablesForGroups($groups);
+        if (empty($targetTables)) {
+            throw new RuntimeException('Pilih minimal satu kelompok data untuk di-import.');
         }
 
         $startTime = microtime(true);
@@ -149,7 +211,10 @@ class SqlImportService
         // Cache kolom aktual & tipe data tiap tabel di database lokal
         $tableColumns = [];
         $tableSchemas = [];
-        foreach (self::ALLOWED_TABLES as $table) {
+        foreach ($targetTables as $table) {
+            if (!Schema::hasTable($table)) {
+                continue;
+            }
             $tableColumns[$table] = array_flip(Schema::getColumnListing($table));
             $colsMeta = [];
             foreach (DB::select("SHOW COLUMNS FROM `{$table}`") as $col) {
@@ -174,7 +239,7 @@ class SqlImportService
             $tableSchemas[$table] = $colsMeta;
         }
 
-        $counts = array_fill_keys(self::ALLOWED_TABLES, 0);
+        $counts = array_fill_keys(array_keys($tableColumns), 0);
         $skippedTables = [];
 
         $handle = fopen($filePath, 'rb');
@@ -190,6 +255,7 @@ class SqlImportService
         }
 
         $clearedTables = [];
+        $sessionIdMap = [];
         $now = now()->format('Y-m-d H:i:s');
 
         try {
@@ -215,7 +281,7 @@ class SqlImportService
                     }
 
                     $targetTable = strtolower($m[1]);
-                    if (!in_array($targetTable, self::ALLOWED_TABLES, true)) {
+                    if (!isset($tableColumns[$targetTable])) {
                         $skippedTables[$targetTable] = ($skippedTables[$targetTable] ?? 0) + 1;
                         continue;
                     }
@@ -238,7 +304,9 @@ class SqlImportService
                         $tableColumns,
                         $tableSchemas,
                         $now,
-                        $tahunAnggaran
+                        $tahunAnggaran,
+                        $activeOnly,
+                        $sessionIdMap
                     );
 
                     foreach ($inserted as $tbl => $cnt) {
@@ -262,7 +330,9 @@ class SqlImportService
                     $tableColumns,
                     $tableSchemas,
                     $now,
-                    $tahunAnggaran
+                    $tahunAnggaran,
+                    $activeOnly,
+                    $sessionIdMap
                 );
 
                 foreach ($inserted as $tbl => $cnt) {
@@ -274,7 +344,7 @@ class SqlImportService
         }
 
         $paguSyncedRows = 0;
-        if ($counts['data_sub_keg_bl'] > 0 && $counts['data_rka'] > 0) {
+        if (($counts['data_sub_keg_bl'] ?? 0) > 0 && ($counts['data_rka'] ?? 0) > 0) {
             $paguSyncedRows = $this->syncSubKegPaguFromRka($tahunAnggaran);
         }
 
@@ -324,10 +394,18 @@ class SqlImportService
      * Parse satu statement INSERT INTO `table` (...) VALUES (...), (...); lalu insert per chunk.
      *
      * @param array<string, array<string, int>> $tableColumns
+     * @param array<int, int> $sessionIdMap
      * @return array<string, int>
      */
-    private function processInsertStatement(string $sql, array $tableColumns, array $tableSchemas, string $now, int $tahunAnggaran): array
-    {
+    private function processInsertStatement(
+        string $sql,
+        array $tableColumns,
+        array $tableSchemas,
+        string $now,
+        int $tahunAnggaran,
+        bool $activeOnly,
+        array &$sessionIdMap
+    ): array {
         // Cocokkan header INSERT ... VALUES saja agar tidak terkena batas pcre.backtrack_limit pada payload besar
         if (!preg_match(
             '/^\s*(?:INSERT|REPLACE)\s+(?:IGNORE\s+)?INTO\s+`?([a-zA-Z0-9_]+)`?\s*(?:\(([^)]+)\))?\s*VALUES\s*/is',
@@ -372,11 +450,13 @@ class SqlImportService
 
         // Precompute mapping index sumber -> nama kolom lokal
         $indexToLocalCol = [];
+        $sourceIdIdx = null;
         foreach ($sourceColumns as $idx => $srcCol) {
             $mapped = $aliases[$srcCol] ?? $srcCol;
-            // Abaikan kolom 'id' agar auto_increment lokal tidak bentrok, atau biarkan?
-            // Mempertahankan id atau membiarkan auto_increment: biarkan auto_increment agar bersih
+            // Abaikan kolom 'id' agar auto_increment lokal tidak bentrok,
+            // namun simpan indeks 'id' khusus untuk posting_sessions agar posting_id anak bisa di-remap.
             if ($mapped === 'id') {
+                $sourceIdIdx = $idx;
                 continue;
             }
             if (isset($localCols[$mapped])) {
@@ -384,6 +464,8 @@ class SqlImportService
             }
         }
 
+        $isPostingSession = ($table === 'posting_sessions');
+        $isPostingChild = in_array($table, self::POSTING_CHILD_TABLES, true);
         $batch = [];
         $totalInserted = 0;
         $chunkSize = 400;
@@ -451,11 +533,32 @@ class SqlImportService
                 $record['tahun_anggaran'] = $tahunAnggaran;
             }
 
+            if ($activeOnly && isset($localCols['active']) && (int) ($record['active'] ?? 1) !== 1) {
+                continue;
+            }
+
             if (isset($localCols['created_at']) && !isset($record['created_at'])) {
                 $record['created_at'] = $now;
             }
             if (isset($localCols['updated_at']) && !isset($record['updated_at'])) {
                 $record['updated_at'] = $now;
+            }
+
+            if ($isPostingSession) {
+                $newSessionId = (int) DB::table('posting_sessions')->insertGetId($record);
+                if ($sourceIdIdx !== null && isset($rowValues[$sourceIdIdx]) && $rowValues[$sourceIdIdx] !== null) {
+                    $sessionIdMap[(int) $rowValues[$sourceIdIdx]] = $newSessionId;
+                }
+                $totalInserted++;
+                continue;
+            }
+
+            if ($isPostingChild) {
+                $oldPostingId = isset($record['posting_id']) ? (int) $record['posting_id'] : 0;
+                if (!isset($sessionIdMap[$oldPostingId])) {
+                    continue;
+                }
+                $record['posting_id'] = $sessionIdMap[$oldPostingId];
             }
 
             $batch[] = $record;

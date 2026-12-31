@@ -153,6 +153,54 @@ class SecurityTest extends TestCase
         }
     }
 
+    public function test_sql_export_supports_active_only_and_all_data_options(): void
+    {
+        $admin = $this->createUser('admin', 'admin_export');
+
+        \Illuminate\Support\Facades\DB::table('data_sumber_dana')->insert([
+            [
+                'id_dana' => 101,
+                'kode_dana' => '1.1',
+                'nama_dana' => 'Dana Aktif',
+                'tahun_anggaran' => 2026,
+                'active' => 1,
+            ],
+            [
+                'id_dana' => 102,
+                'kode_dana' => '1.2',
+                'nama_dana' => 'Dana Non-Aktif',
+                'tahun_anggaran' => 2026,
+                'active' => 0,
+            ],
+        ]);
+
+        $this->actingAs($admin)
+            ->getJson('/api/data/export-sql/summary?tahun_anggaran=2026&active_only=1')
+            ->assertStatus(200)
+            ->assertJsonPath('data.active_only', true)
+            ->assertJsonPath('data.counts.data_sumber_dana', 1)
+            ->assertJsonPath('data.total_rows', 1);
+
+        $this->actingAs($admin)
+            ->getJson('/api/data/export-sql/summary?tahun_anggaran=2026&active_only=0')
+            ->assertStatus(200)
+            ->assertJsonPath('data.active_only', false)
+            ->assertJsonPath('data.counts.data_sumber_dana', 2)
+            ->assertJsonPath('data.total_rows', 2);
+
+        $activeResponse = $this->actingAs($admin)->get('/api/data/export-sql?tahun_anggaran=2026&active_only=1');
+        $activeResponse->assertStatus(200);
+        $activeSql = $activeResponse->streamedContent();
+        $this->assertStringContainsString('Dana Aktif', $activeSql);
+        $this->assertStringNotContainsString('Dana Non-Aktif', $activeSql);
+
+        $allResponse = $this->actingAs($admin)->get('/api/data/export-sql?tahun_anggaran=2026&active_only=0');
+        $allResponse->assertStatus(200);
+        $allSql = $allResponse->streamedContent();
+        $this->assertStringContainsString('Dana Aktif', $allSql);
+        $this->assertStringContainsString('Dana Non-Aktif', $allSql);
+    }
+
     public function test_authenticated_user_can_change_own_password(): void
     {
         $viewer = $this->createUser('viewer', 'viewer_pw');
